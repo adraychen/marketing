@@ -14,10 +14,10 @@ def test_channel_controls_and_tabs_agree(monkeypatch, source, title, tabs):
                          for s,c in [('facebook','fb'), ('shopify','blog')]]}
     seen = []
     monkeypatch.setattr(ui, 'call', lambda *a, **k: catalog)
-    monkeypatch.setattr(ui, 'show_visibility_summary', lambda *a: None)
-    monkeypatch.setattr(organic_summary, 'show_article_table', lambda *a: None)
-    monkeypatch.setattr(ui, 'show_item_performance', lambda route, items: seen.extend(i['source'] for i in items))
-    monkeypatch.setattr(ui, 'show_facebook_analytics', lambda route, items: seen.extend(i['source'] for i in items))
+    monkeypatch.setattr(ui, 'show_visibility_summary', lambda *a, **kw: None)
+    monkeypatch.setattr(organic_summary, 'show_article_table', lambda *a, **kw: None)
+    monkeypatch.setattr(ui, 'show_item_performance', lambda route, items, **kw: seen.extend(i['source'] for i in items))
+    monkeypatch.setattr(ui, 'show_facebook_analytics', lambda route, items, **kw: seen.extend(i['source'] for i in items))
     monkeypatch.setattr(ui, 'show_utm_builder', lambda base, channel, items: seen.extend(i['source'] for i in items))
     app = AppTest.from_string(f"from frontend.content_marketing import show_content_marketing\nshow_content_marketing('/orgs/test', '{source}')").run()
     assert not app.exception

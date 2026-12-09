@@ -1,0 +1,147 @@
+"""Read-only organic reporting adapters. Missing observations never imply zero."""
+import json
+from datetime import timedelta
+from math import isfinite
+
+from frontend.visibility import facebook_kind
+
+PLATFORMS = {"Facebook": "facebook", "Instagram": "instagram", "Reddit": "reddit", "Shopify Blog": "shopify"}
+
+
+def days(start, end):
+    return [str(start + timedelta(days=i)) for i in range((end - start).days + 1)]
+
+
+def scoped_items(items, platform, selected=None):
+    return [i for i in items if (platform == "All Organic" or i["source"] == PLATFORMS[platform])
+            and (selected is None or i["id"] == selected)]
+
+
+def published(items, sources, platform, start, end):
+    source = PLATFORMS[platform]
+    rows = [i for i in items if i["source"] == source]
+    if not rows and not any(r["source"] == source and r["status"] == "succeeded" for r in sources):
+        return None
+    if any(not i.get("published_at") for i in rows):
+        return None
+    return sum(str(start) <= str(i["published_at"])[:10] <= str(end) for i in rows)
+
+
+def series(rows, report, metric):
+    """Only one property/timezone/currency; deduplicate row identities, not values."""
+    rows = [r for r in rows if r.get("report") == report]
+    scopes = {(r.get("source_account"), r.get("timezone"), r.get("currency")) for r in rows}
+    if len(scopes) != 1:
+        return {}
+    unique = {(r.get("item_id"), str(r["day"]), r.get("segment", "")): r for r in rows}
+    grouped = {}
+    for row in unique.values():
+        grouped.setdefault(str(row["day"]), []).append(row["metrics"].get(metric))
+    return {day: sum(values) if all(type(v) in (int, float) and isfinite(v) for v in values) else None
+            for day, values in grouped.items()}
+
+
+def observations(items, details):
+    result = []
+    for item in items:
+        data = details.get(item["id"], {})
+        for row in data.get("daily", []):
+            result.append({**row, "item_id": item["id"]})
+    return result
+
+
+def metrics(items, details, page=None):
+    """Keep measurement definitions separate, including mixed GA4 context."""
+    result = {}
+    blog = [i for i in items if i["source"] == "shopify"]
+    if blog:
+        rows = observations(blog, details)
+        for label, report, field in (
+            ("Google organic search impressions", "gsc_page", "impressions"),
+            ("Google organic search clicks", "gsc_page", "clicks"),
+            ("Article views · all traffic", "ga4_views", "screenPageViews"),
+            ("Article landing sessions · all traffic", "ga4_landing", "sessions"),
+            ("GA4 purchases · all article landing traffic", "ga4_landing", "ecommercePurchases"),
+        ):
+            result[label] = series(rows, report, field)
+        organic = []
+        for row in rows:
+            if row["report"] != "ga4_traffic":
+                continue
+            segment = json.loads(row.get("segment") or "{}")
+            if segment.get("traffic_scope") == "landing_sessions" and segment.get("sessionDefaultChannelGroup") in {
+                "Organic Search", "Organic Social", "Organic Shopping", "Organic Video"}:
+                organic.append(row)
+        result["Organic article landing sessions"] = series(organic, "ga4_traffic", "sessions")
+        result["Organic article engaged sessions"] = series(organic, "ga4_traffic", "engagedSessions")
+        sessions = result["Organic article landing sessions"]
+        engaged = result["Organic article engaged sessions"]
+        result["GA4 organic engagement rate"] = {d: engaged.get(d) / v if v and engaged.get(d) is not None else None
+                                                   for d, v in sessions.items()}
+    facebook = [i for i in items if i["source"] == "facebook"]
+    tagged = [{**r, "report": "tagged"} for i in facebook for r in details.get(i["id"], {}).get("tagged_landing", [])]
+    if facebook:
+        result["Facebook uniquely tagged landing sessions"] = series(tagged, "tagged", "sessions")
+        result["GA4 purchases · Facebook unique tags"] = series(tagged, "tagged", "ecommercePurchases")
+    if page is not None:
+        # Reuse version deduplication and daily net-follows calculation from the existing Page report.
+        from frontend.facebook_analytics import page_rows
+        rows = page_rows(page, "1900-01-01", "1900-01-01")
+        for metric, label in (("page_video_views_organic", "Facebook organic 3-second video views"),
+                              ("net_follows", "Facebook net follows · Page-wide")):
+            selected = [r for r in rows if r["metric"] == metric and r["basis"] == "day"]
+            # Separate Pages can have overlapping audiences; do not add their followers.
+            if len({r["page_id"] for r in selected}) != 1:
+                result[label] = {}
+            else:
+                result[label] = {str(r["day"]): r["value"] for r in selected}
+    return result
+
+
+def total(values, start, end):
+    present = [values[d] for d in days(start, end) if values.get(d) is not None]
+    return sum(present) if present else None
+
+
+def engagement_rate(values, start, end):
+    sessions = values.get("Organic article landing sessions", {})
+    engaged = values.get("Organic article engaged sessions", {})
+    dates = [d for d in days(start, end) if sessions.get(d) is not None or engaged.get(d) is not None]
+    if not dates or any(sessions.get(d) is None or engaged.get(d) is None for d in dates):
+        return None
+    denominator = sum(sessions[d] for d in dates)
+    return sum(engaged[d] for d in dates) / denominator if denominator else None
+
+
+def comparable(current, previous, start, end, prior_start, prior_end):
+    if not all(current.get(d) is not None for d in days(start, end)) or not all(
+            previous.get(d) is not None for d in days(prior_start, prior_end)):
+        return None
+    now, old = total(current, start, end), total(previous, prior_start, prior_end)
+    return f"{(now / old - 1):+.1%}" if old else None
+
+
+def content_rows(items, details, start, end, errors):
+    result = []
+    for item in items:
+        data = details.get(item["id"], {})
+        values = metrics([item], details)
+        blog = item["source"] == "shopify"
+        value = lambda label: total(values.get(label, {}), start, end)
+        result.append({"Content": item["title"], "Content ID": item["id"],
+                       "Platform ID": data.get("metadata", {}).get("external_id"),
+                       "Platform": next((k for k, v in PLATFORMS.items() if v == item["source"]), item["source"]),
+                       "Content type": "Article" if blog else facebook_kind(item, data.get("metadata", {})),
+                       "Publication date (UTC)": item.get("published_at"), "URL": item.get("url"),
+                       "Views / Impressions": value("Google organic search impressions") if blog else None,
+                       "Visibility definition": "Google organic search impressions" if blog else "Period activity unavailable; lifetime observations in details",
+                       "Reach": None, "Likes / Reactions": None, "Comments": None, "Shares": None, "Saves": None,
+                       "Total engagements": None, "Engagement rate": engagement_rate(values, start, end) if blog else None,
+                       "Engaged website sessions": value("Organic article engaged sessions") if blog else None,
+                       "Engagement rate definition": "GA4 organic engaged landing sessions / organic landing sessions" if blog else "Unavailable",
+                       "Link clicks": value("Google organic search clicks") if blog else None,
+                       "Website sessions": value("Organic article landing sessions" if blog else "Facebook uniquely tagged landing sessions"),
+                       "Conversions": value("GA4 purchases · Facebook unique tags") if not blog else None,
+                       "Data status": "Error" if item["id"] in errors else "Partial" if any(
+                           value(k) is not None for k in values) else "Unavailable"})
+    return result

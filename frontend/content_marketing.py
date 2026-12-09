@@ -180,9 +180,9 @@ def show_facebook(item, details):
                 break
 
 
-def show_visibility_summary(route, items):
+def show_visibility_summary(route, items, dates=None):
     today = datetime.now(ZoneInfo("America/Toronto")).date()
-    dates = st.date_input("Visibility summary date range", (today - timedelta(days=29), today),
+    dates = dates or st.date_input("Visibility summary date range", (today - timedelta(days=29), today),
                           max_value=today, key=f"visibility:{route}")
     if len(dates) != 2 or dates[1] - dates[0] > timedelta(days=365):
         return
@@ -246,7 +246,7 @@ def show_visibility_summary(route, items):
     table(facebook)
 
 
-def show_content_marketing(base, source):
+def show_content_marketing(base, source, dates=None):
     facebook = source == 'facebook'
     st.title('Facebook Organic' if facebook else 'Shopify Blog')
     st.caption('Published Facebook posts, post performance, and Page analytics.' if facebook else
@@ -269,7 +269,7 @@ def show_content_marketing(base, source):
         from frontend.organic_summary import show_article_table
         articles, associations, builder = st.tabs(['Articles', 'Campaign links', 'UTM Link Builder'])
         with articles:
-            show_article_table(route, channel_items)
+            show_article_table(route, channel_items, dates=dates)
         with associations:
             campaign = st.selectbox('Campaign associations', ['', *campaigns],
                                     format_func=lambda key: campaigns.get(key, 'Choose a campaign'),
@@ -297,7 +297,7 @@ def show_content_marketing(base, source):
         table([{"Title": item["title"], "Source": SOURCE_LABELS[item["source"]], "Published": item["published_at"],
                 "Status": "Published" if item["active"] else "No longer listed"} for item in items])
         if items:
-            show_visibility_summary(route, items)
+            show_visibility_summary(route, items, dates=dates)
     with performance:
         if source == "shopify":
             from frontend.organic_summary import show_blog_details
@@ -306,11 +306,11 @@ def show_content_marketing(base, source):
         if not items:
             st.info("No items are linked to this campaign yet.")
         else:
-            show_item_performance(route, items)
+            show_item_performance(route, items, dates=dates)
     if source == "facebook":
         with additional[0]:
             st.caption('Page analytics cover Facebook independently of the campaign filter above. The campaign filter applies to posts, post performance, campaign links, and related content in the link builder.')
-            show_facebook_analytics(route, channel_items)
+            show_facebook_analytics(route, channel_items, dates=dates)
     with additional[-1]:
         show_utm_builder(base, source, items)
     with associations:
@@ -325,7 +325,7 @@ def show_content_marketing(base, source):
             table(links["ads"])
 
 
-def show_item_performance(route, items):
+def show_item_performance(route, items, dates=None):
     by_id = {item["id"]: item for item in items}
     source = items[0]['source']
     chosen = st.selectbox('Facebook post' if source == 'facebook' else 'Blog article', list(by_id),
@@ -333,7 +333,7 @@ def show_item_performance(route, items):
     item = by_id[chosen]
     external_link(item["url"], "Open published content")
     today = datetime.now(ZoneInfo("America/Toronto")).date()
-    dates = st.date_input("Date range", (today - timedelta(days=29), today), max_value=today, key=f"content:{route}")
+    dates = dates or st.date_input("Date range", (today - timedelta(days=29), today), max_value=today, key=f"content:{route}")
     if len(dates) != 2:
         return
     start, end = dates

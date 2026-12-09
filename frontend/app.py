@@ -12,7 +12,6 @@ if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
 from frontend.client import APIError, call, clear_session, store_session
-from frontend.content_marketing import show_content_marketing
 from frontend.marketing_overview import show_marketing_overview
 from frontend.reports import show_reports
 from frontend.meta_ads import show_meta_ads
@@ -80,12 +79,8 @@ def app():
         show_marketing_overview(base, mode)
         return
     if nav == "Organic Marketing":
-        source = st.radio("Organic channel", ("Facebook", "Shopify Blog", "Instagram"), horizontal=True, key=f"organic:{org_id}")
-        if source == "Instagram":
-            from frontend.instagram_organic import show
-            show()
-            return
-        show_content_marketing(base, "facebook" if source == "Facebook" else "shopify")
+        from frontend.organic_dashboard import show
+        show(base)
         return
     if nav == "Paid Advertising":
         st.markdown("""<style>

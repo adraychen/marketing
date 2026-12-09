@@ -99,9 +99,9 @@ def article_row(item, daily):
     return result
 
 
-def show_article_table(route, items):
+def show_article_table(route, items, dates=None):
     today = datetime.now(ZoneInfo("America/Toronto")).date()
-    dates = st.date_input("Article reporting dates", (today-timedelta(days=30), today-timedelta(days=1)),
+    dates = dates or st.date_input("Article reporting dates", (today-timedelta(days=30), today-timedelta(days=1)),
                           max_value=today, key=f"article-table:{route}")
     if len(dates) != 2 or not 0 <= (dates[1]-dates[0]).days <= 365:
         return

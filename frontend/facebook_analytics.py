@@ -154,10 +154,10 @@ def edit_manual(route, data, items, start, end):
             st.rerun()
 
 
-def show_facebook_analytics(content_route, items):
+def show_facebook_analytics(content_route, items, dates=None):
     route = f"{content_route}/facebook-analytics"
     today = date.today()
-    dates = st.date_input("Facebook analytics dates", (today - timedelta(days=29), today), max_value=today,
+    dates = dates or st.date_input("Facebook analytics dates", (today - timedelta(days=29), today), max_value=today,
                           key=f"facebook-analytics-dates:{content_route}")
     if len(dates) != 2:
         return
