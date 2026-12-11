@@ -20,6 +20,13 @@ def post_report(details, kind):
                                 "post_total_media_view_unique", "reactions", "comments", "shares"),
         "Facebook engagement": ("post_clicks", "link_clicks", "outbound_clicks"),
     }
+    if kind == "reel":
+        for field, label in (("post_video_view_time", "Reel watch time (seconds)"),
+                             ("post_video_avg_time_watched", "Reel average watch time (seconds)")):
+            value = latest.get(field)
+            latest[label] = value / 1000 if type(value) in (int, float) else None
+            latest["availability"][label] = latest["availability"].get(field)
+        groups["Facebook visibility"] += ("fb_reels_total_plays", "Reel watch time (seconds)", "Reel average watch time (seconds)")
     metrics = [{"group": group, "metric": field, "value": latest.get(field),
                 "source": "Facebook Graph API", "period": "Lifetime at observation",
                 "observed_at": latest.get("observed_at"),

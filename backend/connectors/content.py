@@ -13,6 +13,8 @@ SHOPIFY_VERSION = "2026-10"
 META_METRICS = ("post_media_view", "post_total_media_view_unique", "post_clicks", "post_clicks_by_type")
 META_VIDEO_METRICS = ("total_video_views", "total_video_view_total_time", "total_video_avg_time_watched",
                       "total_video_retention_graph", "total_video_60s_excludes_shorter_views")
+META_REEL_METRICS = ("fb_reels_total_plays", "post_video_view_time", "post_video_avg_time_watched",
+                     "post_video_likes_by_reaction_type")
 
 
 class ContentError(Exception):
@@ -452,7 +454,7 @@ def facebook_reader(client, token, states):
     return read
 
 
-def facebook_metrics(client, post, token, version, *, availability=None, video_id=None):
+def facebook_metrics(client, post, token, version, *, availability=None, video_id=None, content_type=None):
     endpoint = f"https://graph.facebook.com/{version}/{post}"
     states = availability if availability is not None else {}
     results = {}
@@ -469,10 +471,10 @@ def facebook_metrics(client, post, token, version, *, availability=None, video_i
     requests = [(f"{endpoint}/insights", metric) for metric in META_METRICS]
     if video_id:
         requests.extend((f"https://graph.facebook.com/{version}/{video_id}/video_insights", metric)
-                        for metric in META_VIDEO_METRICS)
+                        for metric in (META_REEL_METRICS if content_type == "reel" else META_VIDEO_METRICS))
     for url, metric in requests:
         params = {"metric": metric}
-        if url.endswith("/insights"):
+        if url.endswith("/insights") or content_type == "reel":
             params["period"] = "lifetime"
         for entry in read(url, params, metric).get("data", []):
             values = entry.get("values", [])

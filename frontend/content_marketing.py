@@ -145,7 +145,8 @@ def show_facebook(item, details):
     if metadata.get("message"):
         st.text(metadata["message"])
     external_link(metadata.get("media_reference"), "Open media preview")
-    st.markdown("**Latest lifetime observation in this range**")
+    st.markdown(f"**Latest lifetime observation on or before {details['lifetime_as_of']}**" if details.get("lifetime_as_of")
+                else "**Latest lifetime observation in this range**")
     latest = facebook_latest(rows, kind)
     metrics, diagnostics, outcomes = post_report(details, kind)
     for group in ("Facebook visibility", "Facebook engagement"):

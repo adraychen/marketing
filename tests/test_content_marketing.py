@@ -188,6 +188,28 @@ def test_meta_video_endpoint_and_lifetime_corrections():
     assert facebook_changes([snapshot, earlier])[0]["change"] is None
 
 
+def test_reel_requests_use_verified_metrics_and_isolate_missing_fields():
+    requested = []
+    def respond(request):
+        metric = request.url.params.get("metric")
+        requested.append(metric)
+        if request.url.path.endswith("/42/video_insights"):
+            assert request.url.params["period"] == "lifetime"
+            if metric == "fb_reels_total_plays":
+                return httpx.Response(200, json={"data": [{"values": [{"value": 0}]}]})
+            if metric == "post_video_view_time":
+                return httpx.Response(200, json={"data": [{"values": [{"value": 342804}]}]})
+            return httpx.Response(200, json={"data": []})
+        return httpx.Response(400, json={"error": {"code": 100}})
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        result = content.facebook_metrics(client, "1_2", "fake", "v26.0", video_id="42", content_type="reel")
+    assert result["fb_reels_total_plays"] == 0
+    assert result["post_video_view_time"] == 342804
+    assert "post_video_avg_time_watched" not in result
+    assert set(content.META_REEL_METRICS).issubset(requested)
+    assert not set(content.META_VIDEO_METRICS).intersection(requested)
+
+
 def test_markdown_visibility_preserves_google_ads_and_explains_missing_rows(monkeypatch):
     from frontend import reports
 

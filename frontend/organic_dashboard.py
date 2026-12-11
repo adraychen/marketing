@@ -8,7 +8,7 @@ import streamlit as st
 from backend.metrics import previous_period
 from frontend.client import APIError, call
 from frontend.meta_daily_charts import COLORS
-from frontend.organic_data import PLATFORMS, comparable, content_rows, days, engagement_rate, metrics, published, scoped_items, total
+from frontend.organic_data import PLATFORMS, comparable, content_rows, days, engagement_rate, lifetime_observations, metrics, published, scoped_items, total
 from frontend.views import table
 
 
@@ -155,9 +155,14 @@ def show(base):
     st.caption("Comparisons require observations on every day of both periods. Missing dates remain gaps. "
                "Facebook Page metrics apply only to All content; post lifetime totals are excluded from period KPIs.")
     st.subheader("Content Performance")
-    table(content_rows(selected_items, details, start, end, errors),
-          download_name=f"organic-content-{platform}-{selected or 'all'}-{start}-{end}.csv")
-    st.caption("Includes older content with activity during this period. Click column headers to sort; scroll horizontally for all fields. Original URLs and platform identifiers are retained.")
+    mode = st.radio("Facebook content performance", ("Lifetime Performance", "Selected Period Performance"),
+                    index=0, horizontal=True, key=f"organic-basis:{base}")
+    table(content_rows(selected_items, details, start, end, errors, mode),
+          download_name=f"organic-content-{platform}-{selected or 'all'}-{mode.replace(' ', '-')}-{start}-{end}.csv")
+    st.caption("Lifetime Performance uses the latest Facebook observation on or before the end date, including older content. "
+               "The observation date shows freshness. Lifetime media views may include paid distribution. "
+               "Website outcomes, blog metrics, overview cards and daily charts use the selected period in both modes. "
+               "Missing metrics remain blank; reported zero values remain zero. Plays and media views are separate measurements.")
     if selected is not None and selected in details and not st.session_state.get(tools_key, False):
         from frontend.content_marketing import external_link, show_article, show_facebook
         external_link(lookup[selected].get("url"), "Open published content")
@@ -165,6 +170,9 @@ def show(base):
             data = details[selected]
             current = {**data, "daily": [r for r in data.get("daily", []) if str(start) <= str(r["day"]) <= str(end)],
                        "snapshots": [r for r in data.get("snapshots", []) if str(start) <= str(r["observed_day"]) <= str(end)]}
+            if mode == "Lifetime Performance" and lookup[selected]["source"] == "facebook":
+                current["snapshots"] = lifetime_observations(data, end)
+                current["lifetime_as_of"] = str(end)
             (show_article if lookup[selected]["source"] == "shopify" else show_facebook)(lookup[selected], current)
     st.subheader("Performance Over Time")
     chart_metrics = [(k, v) for k, v in values.items() if any(v.get(d) is not None for d in days(prior_start, end))

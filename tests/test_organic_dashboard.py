@@ -32,10 +32,43 @@ def test_activity_dates_include_old_content_and_publication_count_is_separate():
 
 
 def test_lifetime_and_destination_context_are_not_post_period_activity():
-    data = {"post": {"snapshots": [{"metrics": {"post_media_view": 900, "reactions": 100}}],
+    data = {"post": {"snapshots": [{"observed_at": "2026-11-10T00:00:00Z", "api_version": "v26.0", "metrics": {"post_media_view": 900, "reactions": 100}}],
                      "daily": [row("ga4_traffic", sessions=70, ecommercePurchases=9)]}}
-    result = content_rows([POST], data, START, END, {})[0]
+    result = content_rows([POST], data, START, END, {}, "Selected Period Performance")[0]
     assert all(result[k] is None for k in ("Views / Impressions", "Total engagements", "Website sessions", "Conversions"))
+
+
+def test_lifetime_default_as_of_values_and_csv_match_without_zero_filling():
+    photo = {**POST, "id": "photo"}
+    reel = {**POST, "url": "https://www.facebook.com/reel/2250357188868032/"}
+    def snapshot(day, **values):
+        return {"observed_at": day + "T20:00:00Z", "observed_day": day, "api_version": "v26.0", "metrics": values}
+    data = {
+        "photo": {"lifetime_snapshots": [snapshot("2026-11-01", post_media_view=41,
+                    post_total_media_view_unique=13, reactions=2, post_clicks_by_type={"photo view": 1})]},
+        "post": {"lifetime_snapshots": [snapshot("2026-11-10", post_media_view=0, reactions=1,
+                    fb_reels_total_plays=91, post_video_view_time=342804, post_video_avg_time_watched=5041,
+                    post_clicks_by_type={"link clicks": 0}), snapshot("2026-11-12", post_media_view=999)]}}
+    rows = content_rows([photo, reel], data, START, END, {})
+    assert rows[0]["Views / Impressions"] == 41  # Before start but valid as of end.
+    assert rows[0]["Link clicks"] is None  # Photo views are not link clicks.
+    assert rows[1]["Views / Impressions"] == 0  # No future observation or zero replacement.
+    assert rows[1]["Reel plays"] == 91
+    assert rows[1]["Reel watch time (seconds)"] == 342.804
+    assert rows[1]["Reel average watch time (seconds)"] == 5.041
+    assert rows[1]["Link clicks"] == 0
+    assert rows[1]["Total engagements"] is None
+    with patch("frontend.views.st") as mocked:
+        table(rows, "lifetime.csv")
+    frame = mocked.dataframe.call_args.args[0]
+    exported = mocked.download_button.call_args.kwargs["data"].decode("utf-8-sig")
+    assert exported == frame.to_csv(index=False)
+    csv_rows = list(csv.DictReader(io.StringIO(exported)))
+    assert csv_rows[1]["Comments"] == csv_rows[1]["Total engagements"] == ""
+    assert float(csv_rows[1]["Views / Impressions"]) == 0
+    period = content_rows([photo, reel], data, START, END, {}, "Selected Period Performance")
+    assert all(r["Views / Impressions"] is None for r in period)
+    assert all(r["Visibility definition"] == "Period data unavailable; lifetime data available" for r in period)
 
 
 def test_paid_and_all_source_sessions_do_not_enter_organic_sessions():
@@ -168,6 +201,10 @@ def test_streamlit_dashboard_widgets_and_shared_tool_dates(monkeypatch):
     app = AppTest.from_string("from frontend.organic_dashboard import show\nshow('/orgs/test')", default_timeout=30).run()
     assert not app.exception
     assert next(r for r in app.radio if r.label == "Organic platform").options == ["All Organic", "Facebook", "Instagram", "Reddit", "Shopify Blog"]
+    assert next(r for r in app.radio if r.label == "Facebook content performance").value == "Lifetime Performance"
+    next(r for r in app.radio if r.label == "Facebook content performance").set_value("Selected Period Performance").run()
+    assert not app.exception
+    next(r for r in app.radio if r.label == "Facebook content performance").set_value("Lifetime Performance").run()
     app.radio[0].set_value("Shopify Blog").run()
     next(s for s in app.selectbox if s.label == "Organic content").set_value("article").run()
     assert not app.exception

@@ -183,9 +183,10 @@ def post_insights(client, org, page, token, version):
     for post in posts:
         try:
             availability = {}
-            _, permalink_id = facebook_video_reference(post["url"])
+            kind, permalink_id = facebook_video_reference(post["url"])
             metrics = facebook_metrics(client, post["external_id"], token, version,
-                                       availability=availability, video_id=post["data"].get("video_id") or permalink_id)
+                                       availability=availability, video_id=post["data"].get("video_id") or permalink_id,
+                                       content_type=kind or post["data"].get("content_type"))
             optional_restrictions = {
                 key for key in ("reactions", "comments")
                 if metrics and availability.get(key) == "Permission unavailable"
@@ -302,7 +303,8 @@ def diagnose(client, org, shop, page, token, version):
             kind, permalink_id = facebook_video_reference(post["url"])
             availability = {}
             metrics = facebook_metrics(client, post["external_id"], token, version, availability=availability,
-                                       video_id=post["data"].get("video_id") or permalink_id)
+                                       video_id=post["data"].get("video_id") or permalink_id,
+                                       content_type=kind or post["data"].get("content_type"))
             print(f"Facebook {post['external_id']} ({kind or post['data'].get('content_type', 'unknown')}): "
                   f"returned {', '.join(sorted(metrics)) or 'no metrics'}; availability {availability}")
     else:

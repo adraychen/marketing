@@ -2,7 +2,7 @@ from collections import defaultdict
 from datetime import date, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from backend.connectors.content import facebook_video_reference
+from backend.connectors.content import META_REEL_METRICS, facebook_video_reference
 from backend.metrics import ratio
 
 VIDEO_FIELDS = ("total_video_views", "total_video_view_total_time", "total_video_avg_time_watched",
@@ -95,7 +95,14 @@ def facebook_latest(snapshots, kind):
     fields = (*POST_FIELDS, "outbound_clicks")
     if kind in {"reel", "video"}:
         fields = (*fields, *VIDEO_FIELDS)
+    if kind == "reel":
+        fields = (*fields, *META_REEL_METRICS)
     values = {key: metrics.get(key) for key in fields}
+    if kind == "reel" and values["reactions"] is None:
+        counts = metrics.get("post_video_likes_by_reaction_type")
+        if isinstance(counts, dict) and counts and all(type(v) is int and v >= 0 for v in counts.values()):
+            values["reactions"] = sum(counts.values())
+            states = {**states, "reactions": "Reported via Reel reactions by type"}
     clicks = metrics.get("post_clicks_by_type")
     categories = {label.strip().casefold().replace("_", " "): value for label, value in clicks.items()
                   if type(value) in (int, float)} if isinstance(clicks, dict) else {}

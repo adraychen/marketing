@@ -3,7 +3,7 @@ import json
 from datetime import timedelta
 from math import isfinite
 
-from frontend.visibility import facebook_kind
+from frontend.visibility import facebook_kind, facebook_latest
 
 PLATFORMS = {"Facebook": "facebook", "Instagram": "instagram", "Reddit": "reddit", "Shopify Blog": "shopify"}
 
@@ -121,7 +121,12 @@ def comparable(current, previous, start, end, prior_start, prior_end):
     return f"{(now / old - 1):+.1%}" if old else None
 
 
-def content_rows(items, details, start, end, errors):
+def lifetime_observations(data, end):
+    return [r for r in data.get("lifetime_snapshots", data.get("snapshots", []))
+            if str(r.get("observed_day", r.get("observed_at", "")))[:10] <= str(end)]
+
+
+def content_rows(items, details, start, end, errors, mode="Lifetime Performance"):
     result = []
     for item in items:
         data = details.get(item["id"], {})
@@ -144,4 +149,32 @@ def content_rows(items, details, start, end, errors):
                        "Conversions": value("GA4 purchases · Facebook unique tags") if not blog else None,
                        "Data status": "Error" if item["id"] in errors else "Partial" if any(
                            value(k) is not None for k in values) else "Unavailable"})
+        row = result[-1]
+        row["Performance basis"] = "Selected Period Performance"
+        row["Website reporting period"] = f"{start} to {end}"
+        if item["source"] != "facebook":
+            continue
+        latest = facebook_latest(lifetime_observations(data, end), facebook_kind(item, data.get("metadata", {})))
+        if mode != "Lifetime Performance":
+            if latest["observed_at"]:
+                row["Visibility definition"] = "Period data unavailable; lifetime data available"
+            continue
+        row["Performance basis"] = mode
+        row["Observed at (UTC)"] = latest["observed_at"]
+        row["Visibility definition"] = "Lifetime media views; may include paid distribution"
+        mapping = {"Views / Impressions": "post_media_view", "Unique media viewers": "post_total_media_view_unique",
+                   "Likes / Reactions": "reactions", "Comments": "comments", "Shares": "shares",
+                   "Link clicks": "link_clicks", "Reel plays": "fb_reels_total_plays"}
+        for label, field in mapping.items():
+            row[label] = latest.get(field)
+        for label, field in (("Reel watch time (seconds)", "post_video_view_time"),
+                             ("Reel average watch time (seconds)", "post_video_avg_time_watched")):
+            raw = latest.get(field)
+            row[label] = raw / 1000 if type(raw) in (int, float) else None
+        engagement = [latest.get(k) for k in ("reactions", "comments", "shares")]
+        row["Total engagements"] = sum(engagement) if all(type(v) in (int, float) for v in engagement) else None
+        row["Engagement rate"] = latest["interactions_per_media_view"]
+        row["Engagement rate definition"] = "Lifetime reactions + comments + shares / media views"
+        row["Data status"] = "Error" if item["id"] in errors else "Partial" if any(
+            row[k] is not None for k in (*mapping, "Reel watch time (seconds)", "Website sessions", "Conversions")) else "Unavailable"
     return result

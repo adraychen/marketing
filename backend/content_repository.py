@@ -192,6 +192,13 @@ def details(org, item_id, start, end):
             and observed_day between %s and %s order by observed_day,observed_at
         """, (org, item_id, start, end))
         snapshots = cur.fetchall()
+        # Lifetime reporting needs the latest observation even when the range has no sync.
+        cur.execute("""
+            select observed_day,observed_at,api_version,metrics
+            from marketing_content_metric_snapshots where organization_id=%s and item_id=%s
+            and observed_day<=%s order by observed_at desc limit 1
+        """, (org, item_id, end))
+        lifetime_snapshots = cur.fetchall()
         cur.execute("""
             select l.url,l.utm,i.title as article,p.title as post from marketing_content_links l
             join marketing_content_items i on (i.organization_id,i.id)=(l.organization_id,l.article_id)
@@ -223,7 +230,8 @@ def details(org, item_id, start, end):
         review_fields = ("message", "hashtags", "links", "tags", "handle", "blog", "image", "updatedAt",
                          "seo_title", "meta_description", "canonical_url", "social_title", "social_description",
                          "seo_status", "seo_checked_at", "indexing", "content_type", "media_reference", "video_id")
-        return {"daily": daily, "snapshots": snapshots, "links": links, "tagged_landing": tagged_landing,
+        return {"daily": daily, "snapshots": snapshots, "lifetime_snapshots": lifetime_snapshots,
+                "links": links, "tagged_landing": tagged_landing,
                 "metadata": {"external_id": item["external_id"],
                              **{field: data[field] for field in review_fields if field in data}}}
 
