@@ -523,8 +523,8 @@ def sync_content_selected(org: str, source: str, membership=Depends(member)):
     from backend.content_jobs import environment, main as run_content
     if MODE != "live" or membership["role"] != "admin":
         raise HTTPException(403, "An organization admin must synchronize content.")
-    if source not in {"facebook", "shopify"}:
-        raise HTTPException(422, "Choose Meta Organic Ads or Shopify.")
+    if source not in {"facebook", "shopify", "instagram"}:
+        raise HTTPException(422, "Choose Facebook, Instagram or Shopify.")
     configured_org = environment("CONTENT_ORGANIZATION_ID")
     if not configured_org:
         raise HTTPException(503, "Set CONTENT_ORGANIZATION_ID on the API service to this organization's ID, "

@@ -381,7 +381,7 @@ def main(argv=None, platforms=None):
     parser.add_argument("--diagnose", action="store_true", help="Probe configured content sources without writing data.")
     parser.add_argument("--diagnose-meta", action="store_true", help="Probe all paid Meta request field sets, read-only, without a database connection.")
     args = parser.parse_args(argv)
-    selected = set(platforms or ("shopify", "facebook", "meta", "chatgpt", "reddit"))
+    selected = set(platforms or ("shopify", "facebook", "instagram", "meta", "chatgpt", "reddit"))
     try:
         org = str(UUID(environment("CONTENT_ORGANIZATION_ID")))
         days = int(environment("CONTENT_BACKFILL_DAYS", "90"))
@@ -444,6 +444,10 @@ def main(argv=None, platforms=None):
             return shopify_articles(c, account, token, storefront, blog)
 
         failed = False
+        if "instagram" in selected and (platforms or environment("CONTENT_INSTAGRAM_SYNC_ENABLED").lower() == "true"):
+            from backend.instagram_sync import sync as sync_instagram
+            failed |= sync_instagram(client, org, page, environment("CONTENT_INSTAGRAM_ACCOUNT_ID"),
+                                     environment("CONTENT_INSTAGRAM_ACCESS_TOKEN") or meta_token, version)
         if "shopify" in selected:
             failed |= discovery(client, org, "shopify", shop,
                                 shop_token or (shop_client_secret if shop_client_id else ""), fetch_articles)

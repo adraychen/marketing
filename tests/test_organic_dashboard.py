@@ -155,6 +155,7 @@ def test_page_filters_requests_tables_and_exports(monkeypatch, platform, selecte
     mocked.date_input.return_value = (START, END)
     mocked.selectbox.return_value = selected
     mocked.checkbox.return_value = False
+    mocked.button.return_value = False
     mocked.columns.side_effect = lambda n: [MagicMock() for _ in range(n)]
     monkeypatch.setattr(ui, "st", mocked)
     # Details have their own established rendering; this test checks the main reporting path.
@@ -201,10 +202,11 @@ def test_streamlit_dashboard_widgets_and_shared_tool_dates(monkeypatch):
     app = AppTest.from_string("from frontend.organic_dashboard import show\nshow('/orgs/test')", default_timeout=30).run()
     assert not app.exception
     assert next(r for r in app.radio if r.label == "Organic platform").options == ["All Organic", "Facebook", "Instagram", "Reddit", "Shopify Blog"]
-    assert next(r for r in app.radio if r.label == "Facebook content performance").value == "Lifetime Performance"
-    next(r for r in app.radio if r.label == "Facebook content performance").set_value("Selected Period Performance").run()
+    assert next(r for r in app.radio if r.label == "Content performance basis").value == "Lifetime Performance"
+    next(r for r in app.radio if r.label == "Content performance basis").set_value("Selected Period Performance").run()
     assert not app.exception
-    next(r for r in app.radio if r.label == "Facebook content performance").set_value("Lifetime Performance").run()
+    next(r for r in app.radio if r.label == "Content performance basis").set_value("Lifetime Performance").run()
+    next(r for r in app.radio if r.label == "Content publication").set_value("All publication dates").run()
     app.radio[0].set_value("Shopify Blog").run()
     next(s for s in app.selectbox if s.label == "Organic content").set_value("article").run()
     assert not app.exception

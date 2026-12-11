@@ -1,0 +1,44 @@
+"""Instagram discovery and immutable lifetime observations."""
+from datetime import datetime, timezone
+import re
+
+import httpx
+
+from backend import content_repository as repo
+from backend.connectors import instagram
+from backend.connectors.content import ContentError
+from backend.repositories import database
+
+
+def sync(client, org, page, identifier, token, version):
+    if not token or not (page or identifier):
+        repo.sync_status(org, "instagram", "skipped", message="Instagram account or credential is missing.")
+        return True
+    try:
+        if not re.fullmatch(r"v[0-9]+\.[0-9]+", version) or not re.fullmatch(r"[0-9]+", identifier or page):
+            raise ContentError("Use a numeric Instagram account/Page ID and a valid Graph API version.")
+        identifier = identifier or instagram.account(client, page, token, version)
+        items = list(instagram.media(client, identifier, token, version))
+        with database() as cur:
+            repo.write_items(cur, org, "instagram", identifier, items)
+            stored = repo.read_items(cur, org, "instagram", identifier)
+        repo.sync_status(org, "instagram", "succeeded", len(items))
+    except (ContentError, httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        repo.sync_status(org, "instagram", "failed", message=str(exc) if isinstance(exc, ContentError) else "Instagram discovery failed.")
+        return True
+    count, incomplete = 0, False
+    for item in stored:
+        metrics = instagram.insights(client, item["external_id"], token, version, item["data"].get("content_type"))
+        states = metrics["availability"]
+        reported = any(s == "Reported" for s in states.values())
+        incomplete |= any(s != "Reported" for s in states.values())
+        # Preserve last successful data when the entire request is denied or fails.
+        if reported:
+            with database() as cur:
+                repo.write_snapshot(cur, org, item["id"], datetime.now(timezone.utc).date(), version, metrics)
+            count += 1
+        if set(states.values()) & {"Authentication failed", "Rate limited"}:
+            break
+    repo.sync_status(org, "instagram_insights", "partial" if incomplete and count else "failed" if incomplete else "succeeded",
+                     count, "Some insights unavailable; check metric availability and Instagram permissions." if incomplete else None)
+    return incomplete

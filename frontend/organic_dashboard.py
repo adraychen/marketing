@@ -8,7 +8,7 @@ import streamlit as st
 from backend.metrics import previous_period
 from frontend.client import APIError, call
 from frontend.meta_daily_charts import COLORS
-from frontend.organic_data import PLATFORMS, comparable, content_rows, days, engagement_rate, lifetime_observations, metrics, published, scoped_items, total
+from frontend.organic_data import PLATFORMS, comparable, content_rows, days, engagement_rate, lifetime_observations, metrics, publication_items, published, scoped_items, total
 from frontend.views import table
 
 
@@ -71,6 +71,19 @@ def show(base):
     st.caption(f"{start} to {end} · Previous period {prior_start} to {prior_end}. Activity uses source reporting dates; publication counts use UTC.")
     route = f"{base}/content"
     catalog = call(route)
+    if platform == "Instagram":
+        if st.button("Sync Instagram posts and Reels", key=f"instagram-sync:{base}"):
+            try:
+                response = call(f"{route}/sync", method="POST", params={"source": "instagram"}, timeout=3600)
+                if response.get("status") != "completed":
+                    st.warning("Instagram sync needs attention. See source status and measurement availability below.")
+                else:
+                    st.success("Instagram sync completed.")
+                catalog = call(route)
+            except APIError as exc:
+                st.error(str(exc))
+        if not any(i["source"] == "instagram" for i in catalog["items"]):
+            st.info("No Instagram content imported yet. A linked professional account and authorized Instagram insights access are required. See source status below.")
     items = scoped_items(catalog["items"], platform)
     details, errors = {}, {}
     page = {"page": [], "availability": [], "manual": [], "pages": []}
@@ -146,20 +159,28 @@ def show(base):
                "Blog sessions use GA4 organic channel groups. GA4 purchases are not Shopify orders. "
                "GA4 engagement rate = organic engaged landing sessions / organic landing sessions; it is not social interaction rate.")
     st.subheader("Performance Overview")
-    lookup = {i["id"]: i for i in items}
+    publication = st.radio("Content publication", ("Published during selected dates", "All publication dates"),
+                           index=0, horizontal=True, key=f"organic-publication:{base}")
+    content_items = publication_items(items, start, end, publication == "Published during selected dates")
+    st.caption("Publication filter uses UTC and applies to the content selector, content table and CSV. "
+               "The platform summary above remains selected-period activity. Missing publication dates are excluded from the recent-content filter.")
+    lookup = {i["id"]: i for i in content_items}
+    selection_key = f"organic-content:{base}:{platform}"
+    if st.session_state.get(selection_key) is not None and st.session_state.get(selection_key) not in lookup:
+        st.session_state[selection_key] = None
     selected = st.selectbox("Organic content", [None, *lookup], key=f"organic-content:{base}:{platform}",
                             format_func=lambda key: "All content" if key is None else f"{lookup[key]['title']} · {key}")
-    selected_items = scoped_items(items, platform, selected)
+    selected_items = scoped_items(content_items, platform, selected)
     values = metrics(selected_items, details, page if selected is None and platform in ("All Organic", "Facebook") else None)
     cards(values, start, end, allow_comparison=len(selected_items) == 1)
     st.caption("Comparisons require observations on every day of both periods. Missing dates remain gaps. "
                "Facebook Page metrics apply only to All content; post lifetime totals are excluded from period KPIs.")
     st.subheader("Content Performance")
-    mode = st.radio("Facebook content performance", ("Lifetime Performance", "Selected Period Performance"),
+    mode = st.radio("Content performance basis", ("Lifetime Performance", "Selected Period Performance"),
                     index=0, horizontal=True, key=f"organic-basis:{base}")
     table(content_rows(selected_items, details, start, end, errors, mode),
-          download_name=f"organic-content-{platform}-{selected or 'all'}-{mode.replace(' ', '-')}-{start}-{end}.csv")
-    st.caption("Lifetime Performance uses the latest Facebook observation on or before the end date, including older content. "
+          download_name=f"organic-content-{platform}-{selected or 'all'}-{mode.replace(' ', '-')}-{publication.replace(' ', '-')}-{start}-{end}.csv")
+    st.caption("Lifetime Performance uses the latest Facebook or Instagram observation on or before the end date. "
                "The observation date shows freshness. Lifetime media views may include paid distribution. "
                "Website outcomes, blog metrics, overview cards and daily charts use the selected period in both modes. "
                "Missing metrics remain blank; reported zero values remain zero. Plays and media views are separate measurements.")
@@ -173,7 +194,14 @@ def show(base):
             if mode == "Lifetime Performance" and lookup[selected]["source"] == "facebook":
                 current["snapshots"] = lifetime_observations(data, end)
                 current["lifetime_as_of"] = str(end)
-            (show_article if lookup[selected]["source"] == "shopify" else show_facebook)(lookup[selected], current)
+            if lookup[selected]["source"] == "instagram":
+                table(content_rows([lookup[selected]], details, start, end, errors, mode),
+                      download_name=f"instagram-detail-{selected}-{mode}-{end}.csv")
+                observed = max(lifetime_observations(data, end), key=lambda r: str(r["observed_at"]), default={})
+                table([{"Metric": k, "Availability": v} for k, v in observed.get("metrics", {}).get("availability", {}).items()],
+                      download_name=f"instagram-availability-{selected}-{end}.csv")
+            else:
+                (show_article if lookup[selected]["source"] == "shopify" else show_facebook)(lookup[selected], current)
     st.subheader("Performance Over Time")
     chart_metrics = [(k, v) for k, v in values.items() if any(v.get(d) is not None for d in days(prior_start, end))
                      and "all traffic" not in k and "all article" not in k]
@@ -200,11 +228,13 @@ def show(base):
             relevant_sources.update({"facebook", "facebook_insights", "facebook_page_insights", "ga4_traffic"})
         if platform in ("All Organic", "Shopify Blog"):
             relevant_sources.update({"shopify", "ga4", "ga4_traffic", "search_console", "search_console_inspection"})
+        if platform in ("All Organic", "Instagram"):
+            relevant_sources.update({"instagram", "instagram_insights"})
         table([r for r in catalog["sources"] if r["source"] in relevant_sources],
               download_name=f"organic-sources-{platform}.csv")
         for key, message in errors.items():
             st.warning(f"{lookup.get(key, {}).get('title', key)}: {message}")
-        st.caption("Instagram and Reddit organic imports are not connected. Ads integrations are not used as organic sources. "
+        st.caption("Instagram requires an authorized professional account; Reddit organic imports are not connected. Ads integrations are not used as organic sources. "
                    "Facebook post reach, daily interactions and daily outbound clicks are unavailable in the current import. "
                    "No lifetime differences or estimates are substituted. Existing API availability and manual observations remain in the tools below.")
     if platform in ("All Organic", "Facebook", "Shopify Blog"):

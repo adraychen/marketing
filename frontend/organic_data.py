@@ -1,11 +1,27 @@
 """Read-only organic reporting adapters. Missing observations never imply zero."""
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from math import isfinite
 
 from frontend.visibility import facebook_kind, facebook_latest
 
 PLATFORMS = {"Facebook": "facebook", "Instagram": "instagram", "Reddit": "reddit", "Shopify Blog": "shopify"}
+
+
+def publication_items(items, start, end, recent=True):
+    if not recent:
+        return items
+    result = []
+    for item in items:
+        try:
+            timestamp = datetime.fromisoformat(str(item.get("published_at", "")).replace("Z", "+00:00"))
+            if timestamp.tzinfo is None:
+                continue
+            if start <= timestamp.astimezone(timezone.utc).date() <= end:
+                result.append(item)
+        except (TypeError, ValueError):
+            continue
+    return result
 
 
 def days(start, end):
@@ -152,6 +168,27 @@ def content_rows(items, details, start, end, errors, mode="Lifetime Performance"
         row = result[-1]
         row["Performance basis"] = "Selected Period Performance"
         row["Website reporting period"] = f"{start} to {end}"
+        if item["source"] == "instagram":
+            latest = max(lifetime_observations(data, end), key=lambda r: str(r["observed_at"]), default={})
+            if mode != "Lifetime Performance":
+                if latest:
+                    row["Visibility definition"] = "Period data unavailable; lifetime data available"
+                continue
+            values = latest.get("metrics", {})
+            row["Performance basis"] = mode
+            row["Observed at (UTC)"] = latest.get("observed_at")
+            row["Visibility definition"] = "Instagram lifetime organic media views"
+            mapping = {"Views / Impressions": "views", "Reach": "reach", "Likes / Reactions": "likes",
+                       "Comments": "comments", "Shares": "shares", "Saves": "saved", "Total engagements": "total_interactions"}
+            for label, field in mapping.items():
+                row[label] = values.get(field)
+            for label, field in (("Reel watch time (seconds)", "ig_reels_video_view_total_time"),
+                                 ("Reel average watch time (seconds)", "ig_reels_avg_watch_time")):
+                raw = values.get(field)
+                row[label] = raw / 1000 if type(raw) in (int, float) else None
+            row["Engagement rate definition"] = "Unavailable; no rate inferred"
+            row["Data status"] = "Error" if item["id"] in errors else "Partial" if any(row[k] is not None for k in mapping) else "Unavailable"
+            continue
         if item["source"] != "facebook":
             continue
         latest = facebook_latest(lifetime_observations(data, end), facebook_kind(item, data.get("metadata", {})))
