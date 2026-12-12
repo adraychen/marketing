@@ -105,7 +105,14 @@ def show(base, analysis=False, org_id=None):
                    else "Partial" if count is not None or any(value(k) is not None for k in values) else "Unavailable"}
             if name == "Instagram" and (end-start).days < 30:
                 from frontend.instagram_report import account
-                organic = account(route, start, end, organic=True) or {}
+                try:
+                    organic = account(route, start, end, organic=True) or {}
+                except APIError as exc:
+                    organic = {}
+                    row["Data status"] = "Authentication failed" if "Authentication failed" in str(exc) else "Insights unavailable"
+                    st.warning(str(exc))
+                    if not subset:
+                        row["Content published"] = None
                 row.update({"Views / Impressions": organic.get("Views"), "Reach": organic.get("Accounts reached"),
                             "Engagements": organic.get("Interactions"), "Engagement definition": "Organic interactions",
                             "Visibility definition": "Organic views"})

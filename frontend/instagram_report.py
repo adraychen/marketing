@@ -21,6 +21,8 @@ def account(route, start, end, organic=False):
             rows = call(route + "/instagram-account", params=dict(zip(("start", "end"), period)), timeout=55)
         except APIError as exc:
             st.session_state.pop(key, None)
+            if organic:
+                raise
             st.warning(str(exc))
             return
         st.session_state[key] = period, rows

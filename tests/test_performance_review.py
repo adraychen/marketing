@@ -71,3 +71,18 @@ def test_budget_screen():
     assert budget_check(dict(row, Status="Partial coverage"), 10, 300, 3, 10) == "Check coverage"
     assert budget_check(row, 10, None, 3, 10) == "Insufficient data"
     assert budget_check(dict(row, Platform="Google Ads"), 10, 300, 3, 10).startswith("Verify")
+
+
+def test_failed_profile_does_not_confirm_zero(monkeypatch):
+    def fail(*args, **kwargs):
+        raise instagram_report.APIError("Instagram profile unavailable. Authentication failed")
+    monkeypatch.setattr(instagram_report, "call", fail)
+    monkeypatch.setattr(organic_dashboard, "call", lambda *a, **k: {
+        "items": [], "sources": [{"source": "instagram", "status": "succeeded"}]})
+    app = AppTest.from_string("from frontend.organic_dashboard import show\nshow('/test')", default_timeout=20)
+    app.session_state["organic-platform:/test"] = "Instagram"
+    app.run()
+    assert not app.exception
+    frame = app.dataframe[0].value
+    assert frame["Data status"].iloc[0] == "Authentication failed"
+    assert frame["Content published"].isna().all()
