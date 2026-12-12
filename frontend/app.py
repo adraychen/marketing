@@ -73,6 +73,14 @@ def app():
     if flash:
         st.success(flash)
     if st.sidebar.checkbox("Connections & Sync", key=connections_key):
+        with st.expander("Instagram content and repost imports"):
+            from frontend.instagram_report import reposts
+            if st.button("Sync Instagram posts and Reels"):
+                result = call(base + "/content/sync", method="POST", params={"source": "instagram"}, timeout=3600)
+                st.write(result.get("status"))
+                st.session_state.pop("instagram-account-v2:" + base + "/content", None)
+            from datetime import date
+            reposts(base + "/content", date.min, date.max)
         settings(mode, org, base)
         return
     if nav == "Overview":
@@ -80,7 +88,7 @@ def app():
         return
     if nav == "Organic Marketing":
         from frontend.organic_dashboard import show
-        show(base)
+        show(base, org_id=org_id)
         return
     if nav == "Paid Advertising":
         st.markdown("""<style>
@@ -91,7 +99,7 @@ def app():
         }
         [data-testid="stMetricValue"] {font-size: clamp(1.2rem, 2vw, 1.8rem);}
         </style>""", unsafe_allow_html=True)
-        platforms = ["All Paid", "Google Ads", "Meta Ads", "ChatGPT Ads", "Reddit Ads"]
+        platforms = ["All Paid", "Google Ads", "Facebook Ads", "Instagram Ads", "Meta Ads", "ChatGPT Ads", "Reddit Ads"]
         if mode == "live":
             try:
                 if call(f"{base}/tiktok-ads/status")["configured"]:
@@ -101,6 +109,9 @@ def app():
         platform = st.radio("Paid platform", platforms, horizontal=True, key=f"paid:{org_id}")
         if platform == "All Paid":
             show_marketing_overview(base, mode, paid_only=True)
+            return
+        if platform in ("Facebook Ads", "Instagram Ads"):
+            show_meta_ads(base, mode, platform.split()[0].lower())
             return
         if platform == "Meta Ads":
             show_meta_ads(base, mode)
@@ -122,7 +133,20 @@ def app():
             view = st.radio("Ad Content", tuple(AD_CONTENT_VIEWS), horizontal=True, key=f"ad-content:{org_id}")
 
     if nav == "Reports & AI Insights":
-        show_reports(org, base, None, mode)
+        section = st.radio("Report", ["Report builder", "Content performance", "Instagram account attribution"], horizontal=True, key=f"report:{org_id}")
+        if section == "Content performance":
+            from frontend.organic_dashboard import show as content_review
+            content_review(base, analysis=True)
+        elif section == "Instagram account attribution":
+            from frontend.instagram_report import account as instagram_account
+            last = datetime.now(ZoneInfo("America/Los_Angeles")).date() - timedelta(days=1)
+            dates = st.date_input("Instagram dates", (last - timedelta(days=29), last), max_value=last)
+            if len(dates) == 2 and (dates[1]-dates[0]).days < 30:
+                instagram_account(base + "/content", *dates)
+            else:
+                st.info("Select up to 30 days.")
+        else:
+            show_reports(org, base, None, mode)
         return
     account = select_ad_account(org_id, base)
     if account is None:

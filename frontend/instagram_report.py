@@ -8,13 +8,14 @@ from frontend.client import APIError, call
 from frontend.views import table
 
 
-def account(route, start, end):
-    st.subheader("Account performance")
-    st.caption("Account totals may include ads. They cannot be assigned to individual reposts. "
+def account(route, start, end, organic=False):
+    if not organic:
+        st.subheader("Account performance")
+        st.caption("Account totals may include ads. They cannot be assigned to individual reposts. "
                "Followers and published media reflect the current profile. Choose up to 30 days for insights.")
     key = "instagram-account-v2:" + route
     period = (str(start), str(end))
-    refresh = st.button("Refresh account insights", key=key + ":refresh")
+    refresh = not organic and st.button("Refresh account insights", key=key + ":refresh")
     if refresh or st.session_state.get(key, (None,))[0] != period:
         try:
             rows = call(route + "/instagram-account", params=dict(zip(("start", "end"), period)), timeout=55)
@@ -24,6 +25,8 @@ def account(route, start, end):
             return
         st.session_state[key] = period, rows
     rows = st.session_state[key][1]
+    if organic:
+        return {row["Metric"]: row.get("Organic") for row in rows if "Metric" in row}
     values = {row["Metric"]: row["Value"] for row in rows}
     for col, label in zip(st.columns(3), ("Views", "Accounts reached", "Followers")):
         value = values.get(label)
@@ -75,6 +78,7 @@ def reposts(route, start, end):
         return
     try:
         rows = register(file.getvalue(), start, end)
+        st.session_state["reposts:" + route] = file.getvalue()
     except (ValueError, csv.Error):
         st.error("Use the template headers, YYYY-MM-DD dates and whole counts with evidence. "
                  "Leave unknown values blank and avoid formula prefixes.")
@@ -83,7 +87,7 @@ def reposts(route, start, end):
     table([{k: str(v) if type(v) is int else v for k, v in row.items()} for row in rows],
           download_name=f"instagram-reposts-{start}-{end}.csv")
 
-def campaigns(route, start, end):
+def campaigns(route, start, end, selected=None):
     st.markdown("#### Paid Instagram delivery by campaign and ad")
     st.caption("Instagram placements only, in the ad account time zone. Impressions and ad clicks are separate "
                "from account views and website clicks. Do not add the two reports together.")
@@ -97,6 +101,8 @@ def campaigns(route, start, end):
             return
         st.session_state[key] = period, data
     data = st.session_state[key][1]
+    if selected is not None:
+        data = [r for r in data if r["Campaign ID"] in selected]
     if not data:
         st.info("No Instagram placement rows available for these dates.")
         return

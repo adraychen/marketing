@@ -32,7 +32,24 @@ def google_rows(base, start, end):
                "Google Ads conversion value": totals.get("value"), "Google Ads ROAS": totals.get("roas")}
 
 
-def show_paid_summary(rows, meta_platform_rows=None):
+def budget_check(row, conversions, value, target, minimum):
+    if row.get("Status") != "Imported":
+        return "Check coverage"
+    if row.get("Platform") in ("Google Ads", "ChatGPT Ads"):
+        return "Verify sales attribution and goal value"
+    if row.get("Purchase coverage", "Reported total") != "Reported total" or row.get("Value coverage", "Reported total") != "Reported total":
+        return "Incomplete purchase reporting"
+    roas = ratio(value, row.get("Spend"))
+    if roas is None or conversions is None:
+        return "Insufficient data"
+    if conversions < minimum:
+        return "Below sample minimum"
+    if roas < target:
+        return "Below target · review creative and landing page"
+    return "Meets target · test a small budget increase"
+
+
+def show_paid_summary(rows, meta_platform_rows=None, *, budget=False):
     """Compact delivery and platform-attributed conversion summary."""
     cards = []
     for currency in sorted({r["Currency"] for r in rows if r.get("Spend") is not None}):
@@ -55,6 +72,13 @@ def show_paid_summary(rows, meta_platform_rows=None):
                 "No account connected": "Not connected", "Not connected": "Not connected",
                 "No successful paid import yet": "Not synced", "No successful import yet": "Not synced",
                 "Report on demand": "Load in Paid Advertising"}
+    target = None
+    if budget:
+        with st.expander("Check spend against a sales target"):
+            st.caption("Use your margin to choose a target. The purchase minimum is a screening rule. Verify attribution and profit before changing spend.")
+            left, right = st.columns(2)
+            target = left.number_input("Target revenue per dollar spent", min_value=0.01, value=None)
+            minimum = right.number_input("Minimum reported purchases", min_value=1, value=10)
     summary = []
     for row in rows:
         label = row["Platform"]
@@ -66,23 +90,29 @@ def show_paid_summary(rows, meta_platform_rows=None):
         conversions = row.get(conversion_key)
         if 'Meta website purchases' in row:
             conversions = row['Meta website purchases']
-        summary.append({"Platform": label,
+        value = next((row[k] for k in ("Google Ads conversion value", "Meta website purchase value",
+                     "Purchase value", "ChatGPT attributed sales", "Reddit purchase value") if k in row), None)
+        if row.get("Purchase coverage") == "Reported subtotal":
+            conversions = None
+        if row.get("Value coverage") == "Reported subtotal":
+            value = None
+        cpm = ratio(row.get("Spend"), row.get("Impressions"))
+        check = {"Budget review": budget_check(row, conversions, value, target, minimum)} if target is not None else {}
+        summary.append({"Platform": label, **check,
                         "Spend": number(row.get("Spend"), "money", currency),
                         "Impressions": f"{row['Impressions']:,.0f}" if row.get("Impressions") is not None else "—",
                         "Clicks": f"{row['Clicks']:,.0f}" if row.get("Clicks") is not None else "—",
                         "CTR": number(ratio(row.get("Clicks"), row.get("Impressions")), "percent", currency),
                         "Avg. CPC": number(ratio(row.get("Spend"), row.get("Clicks")), "money", currency),
                         "Conversions": f"{conversions:,.2f}".rstrip("0").rstrip(".") if conversions is not None else "—",
+                        "Cost per conversion": number(ratio(row.get("Spend"), conversions), "money", currency),
+                        "CPM": number(cpm * 1000 if cpm is not None else None, "money", currency),
+                        "Conversion value": number(value, "money", currency),
+                        "ROAS": number(ratio(value, row.get("Spend")), "multiple", currency),
                         "Data status": statuses.get(row.get("Status"), "Unavailable")})
     table(summary)
-    if meta_platform_rows is not None:
-        st.caption('Facebook and Instagram rows use Meta’s publisher-platform breakdown. Headline totals use the combined Meta import; missing or differing breakdown data does not change those totals.')
-    st.caption("Reported totals include available data only. — means unavailable or an undefined ratio; 0 means reported zero. "
-               "CTR and average CPC are calculated from reported clicks, impressions and spend. Meta clicks include all ad clicks.")
-    st.caption("Open Paid Advertising for campaign results, daily charts, conversions, revenue and ROAS. "
-               "Each platform uses its own conversion definitions and reporting time zone.")
-    st.caption("Conversions: Google Ads reported conversions; Meta website purchases; ChatGPT goal conversions (not necessarily purchases); Reddit attributed purchases. "
-               "These are platform-attributed results, not unique Shopify orders, and must not be added across platforms.")
+    st.caption("Compare cost per result and return only for matching goals, attribution windows and currency. Meta uses website purchases. Google and ChatGPT can include other goals. Reddit uses attributed purchases.")
+    st.caption("Combined spend uses the Meta account total once. Incomplete Meta purchase totals are excluded from comparisons.")
     if any(row.get("Status") != "Imported" for row in rows):
         with st.expander("Data availability"):
             table([{"Platform": row["Platform"], "Account": row.get("Account"), "Status": row.get("Status")}
@@ -157,7 +187,7 @@ def show_marketing_overview(base, mode, *, paid_only=False):
         rows.extend(reddit or [{"Platform": "Reddit Ads", "Status": "Not connected"}])
     except APIError:
         rows.append({"Platform": "Reddit Ads", "Status": "Not connected or migration needed"})
-    show_paid_summary(rows, meta_platform_rows)
+    show_paid_summary(rows, meta_platform_rows, budget=paid_only)
     if paid_only:
         return
 

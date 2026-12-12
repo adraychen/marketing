@@ -51,29 +51,10 @@ def show_overview(base, catalog, start, end):
                "Metrics cover reported dates in the selected period. Published counts use UTC. "
                "— means unavailable or multiple reporting properties. Article details are under Organic Marketing → Shopify Blog.")
 
-    try:
-        posts = call(f"{base}/content/organic-post-summary",
-                     params={"start": str(start), "end": str(end)})["rows"]
-        fb_status = "Lifetime observations" if posts else "No observations"
-    except APIError:
-        posts, fb_status = [], "Unavailable"
-    fields = {"Media views": ("post_media_view",),
-              "Interactions": ("reactions", "comments", "shares"),
-              "Post clicks": ("post_clicks",)}
-    totals = {label: post_total(posts, keys) for label, keys in fields.items()}
-    if posts and "—" in totals.values():
-        fb_status = "Partial / unavailable metrics"
-    st.markdown("#### Meta posts and Reels")
-    table([{"Platform": "Facebook", "Content published": published("facebook"),
-            **totals, "Data status": fb_status},
-           {"Platform": "Instagram", "Content published": "—",
-            **{label: "—" for label in fields}, "Data status": "See Instagram report"}])
-    st.caption("Facebook metrics are lifetime totals for imported posts and Reels published in the selected UTC period, "
-               "using each item's latest observation within that period—not activity during the period. "
-               "Interactions = reactions + comments + shares; a total is unavailable if any included item lacks a component. "
-               "Post clicks include more than website link clicks. Views may include paid distribution; they are not impressions or unique reach.")
-    st.caption("See Organic Marketing > Instagram for account attribution and paid campaign matches. "
-               "Post details and measurement limitations remain under Organic Marketing.")
+    st.markdown("#### Posts and Reels published")
+    table([{"Platform": name, "Content published": published(name.lower())}
+           for name in ("Facebook", "Instagram")])
+    st.caption("See Reports & AI Insights → Content performance for lifetime observations across distribution types.")
 
 
 def article_row(item, daily):

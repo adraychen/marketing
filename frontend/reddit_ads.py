@@ -32,7 +32,7 @@ def summary_rows(report):
         rows.append({"Platform": "Reddit Ads", "Account": account["name"], "Currency": account["currency"],
             "Status": "Definition conflict" if not data["compatible"] else "Stale import" if data["stale"] else "Imported" if data["coverage"] else "Partial coverage",
             "Spend": values["spend"], "Impressions": values["impressions"], "Clicks": values["clicks"],
-            "Reddit purchases": values["purchases"]})
+            "Reddit purchases": values["purchases"], "Reddit purchase value": values.get("purchase_value")})
     return rows
 
 

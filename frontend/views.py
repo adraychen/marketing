@@ -159,8 +159,12 @@ def table(rows, download_name=None):
         st.info("No rows match this view.")
         return
     frame = pd.DataFrame(rows)
-    st.dataframe(frame, hide_index=True, width="stretch")
-    csv = frame.to_csv(index=False).encode("utf-8-sig")
+    from inspect import signature
+    options = {"placeholder": "—"} if "placeholder" in signature(st.dataframe).parameters else {}
+    if download_name and download_name.startswith(("organic-content-", "organic-platforms-", "content-review-", "paid-")):
+        options["column_order"] = [k for k in frame if frame[k].notna().any()]
+    st.dataframe(frame, hide_index=True, width="stretch", **options)
+    csv = frame.replace("—", None).to_csv(index=False).encode("utf-8-sig")
     if not download_name:
         digest = hashlib.sha256(csv).hexdigest()[:12]
         download_name = f"dashboard-table-{digest}.csv"

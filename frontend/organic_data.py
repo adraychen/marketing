@@ -177,7 +177,7 @@ def content_rows(items, details, start, end, errors, mode="Lifetime Performance"
             values = latest.get("metrics", {})
             row["Performance basis"] = mode
             row["Observed at (UTC)"] = latest.get("observed_at")
-            row["Visibility definition"] = "Instagram lifetime organic media views"
+            row["Visibility definition"] = "Instagram lifetime media views · distribution unspecified"
             mapping = {"Views / Impressions": "views", "Reach": "reach", "Likes / Reactions": "likes",
                        "Comments": "comments", "Shares": "shares", "Saves": "saved", "Total engagements": "total_interactions"}
             for label, field in mapping.items():

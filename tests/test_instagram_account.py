@@ -42,5 +42,7 @@ def test_empty_catalog(monkeypatch):
     app.session_state["organic-platform:/orgs/test"] = "Instagram"
     app.run()
     assert not app.exception
-    assert [h.value for h in app.subheader] == ["Account performance", "Original posts and Reels", "Reposts"]
-    assert app.metric[0].value == "0"
+    assert app.title[0].value == "Organic Marketing"
+    assert not any("Account performance" in h.value for h in app.subheader)
+    assert not any(m.label == "Views" for m in app.metric)
+    assert not app.file_uploader

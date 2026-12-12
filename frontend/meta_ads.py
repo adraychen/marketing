@@ -95,6 +95,8 @@ def platform_summary(data):
                        'Cost per link click': ratio(values['spend'], values['inline_link_clicks']),
                        'Meta website purchases': values['website_purchases'],
                        'CTR': values['ctr'], 'Avg. CPC': values['cpc'],
+                       'Purchase coverage': values['website_purchases_status'],
+                       'Value coverage': values['website_purchase_value_status'],
                        'Purchase value': values['website_purchase_value'], 'ROAS': values['website_roas']})
     return result
 
@@ -166,8 +168,8 @@ def sync_panel(base,mode,role):
     return status
 
 
-def show_meta_ads(base,mode):
-    st.title("Meta Ads")
+def show_meta_ads(base, mode, placement=None):
+    st.title(placement.title() + " Ads" if placement else "Meta Ads")
     st.caption("Paid Facebook and Instagram placements from the configured Meta ad account. Organic Page analytics remain separate.")
     status = call(f"{base}/meta-ads/status")
     if not status["accounts"]:
@@ -183,18 +185,26 @@ def show_meta_ads(base,mode):
         st.info("Choose a valid period of up to 366 days.")
         return
     data=load_report(base,start,end)
-    available = active_campaigns(data)
+    available = list(data["campaigns"])
+    known = {c["id"] for c in available}
+    for row in data["daily"] + data.get("platform_daily", []):
+        if row["campaign_id"] not in known:
+            available.append({"id": row["campaign_id"], "name": row.get("campaign_name")})
+            known.add(row["campaign_id"])
     if not available:
-        st.info("No active Meta campaigns were found in the latest import. Sync Meta Paid Ads to refresh campaign status.")
+        st.info("No campaigns in this import.")
         return
-    st.caption("Showing active campaigns only, based on the latest sync.")
     selected=st.multiselect("Meta campaigns",[row["id"] for row in available],
                             default=[row["id"] for row in available],
-                            key=f"meta-active-campaigns:{base}",
+                            key=f"meta-campaigns:{base}:{placement}",
                             format_func=lambda identifier:next((campaign_option_label(row) for row in available if row["id"]==identifier),identifier))
     data=scoped(data,selected)
     prior_start,prior_end=previous_period(start,end)
     previous=scoped(load_report(base,prior_start,prior_end),selected)
+    if placement:
+        from frontend.performance import social
+        social(base, placement, data, previous, start, end, account["data"]["currency"], selected)
+        return
     st.subheader('Facebook and Instagram performance')
     table(platform_summary(data), download_name='meta-platform-performance.csv')
     platforms = [None, 'facebook', 'instagram'] + sorted({r['publisher_platform'] for r in data.get('platform_daily', [])} - {'facebook', 'instagram'})
