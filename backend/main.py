@@ -115,6 +115,30 @@ def organic_post_summary(org: str, start: date, end: date, _member=Depends(membe
         raise HTTPException(503, "Organic post performance data has not been set up.") from None
 
 
+@app.get("/orgs/{org}/content/instagram-account")
+def instagram_account_report(org: str, start: date, end: date, _member=Depends(member)):
+    import re
+    from backend.content_jobs import environment
+    from backend.connectors.content import ContentError
+    from backend.instagram_account import report
+
+    if start > end or end - start > timedelta(days=365):
+        raise HTTPException(422, "Choose an ordered range of up to 366 days.")
+    if MODE != "live" or environment("CONTENT_ORGANIZATION_ID") != org:
+        raise HTTPException(503, "Instagram account reporting is not configured for this organization.")
+    token = environment("CONTENT_INSTAGRAM_ACCESS_TOKEN") or environment("CONTENT_META_PAGE_ACCESS_TOKEN")
+    page = environment("CONTENT_META_PAGE_ID")
+    identifier = environment("CONTENT_INSTAGRAM_ACCOUNT_ID")
+    version = environment("CONTENT_META_API_VERSION", "v26.0")
+    if not token or not (identifier or page).isdecimal() or not re.fullmatch(r"v[0-9]+[.][0-9]+", version):
+        raise HTTPException(503, "Check the Instagram account ID and credentials on the API service.")
+    try:
+        with httpx.Client(timeout=5, follow_redirects=False) as client:
+            return report(client, page, identifier, token, version, start, end)
+    except ContentError as exc:
+        raise HTTPException(502, str(exc)) from None
+
+
 @app.get("/orgs/{org}/content/facebook-analytics")
 def facebook_analytics_report(org: str, start: date, end: date, membership=Depends(member)):
     if start > end or end - start > timedelta(days=365):

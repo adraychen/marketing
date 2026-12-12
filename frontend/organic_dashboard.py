@@ -82,8 +82,6 @@ def show(base):
                 catalog = call(route)
             except APIError as exc:
                 st.error(str(exc))
-        if not any(i["source"] == "instagram" for i in catalog["items"]):
-            st.info("No Instagram content imported yet. A linked professional account and authorized Instagram insights access are required. See source status below.")
     items = scoped_items(catalog["items"], platform)
     details, errors = {}, {}
     page = {"page": [], "availability": [], "manual": [], "pages": []}
@@ -107,58 +105,65 @@ def show(base):
                     page["availability"] = response["availability"]
             except APIError as exc:
                 errors["Facebook Page"] = str(exc)
-    st.subheader("Organic Performance")
-    platforms = list(PLATFORMS) if platform == "All Organic" else [platform]
-    platform_rows, platform_metrics = [], {}
-    for name in platforms:
-        subset = scoped_items(items, name)
-        values = metrics(subset, details, page if name == "Facebook" else None)
-        platform_metrics[name] = values
-        fb = name == "Facebook"
-        visibility = "Facebook organic 3-second video views" if fb else "Google organic search impressions"
-        sessions = "Facebook uniquely tagged landing sessions" if fb else "Organic article landing sessions"
-        value = lambda label: total(values.get(label, {}), start, end)
-        count = published(items, catalog["sources"], name, start, end)
-        row = {"Platform": name, "Content published": count, "Views / Impressions": value(visibility),
-               "Visibility definition": visibility if name in ("Facebook", "Shopify Blog") else "Unavailable",
-               "Reach": None, "Engagements": value("Organic article engaged sessions"),
-               "Engagement definition": "GA4 organic engaged landing sessions" if name == "Shopify Blog" else "Period interactions unavailable",
-               "Engagement rate": engagement_rate(values, start, end),
-               "Link clicks": value("Google organic search clicks"), "Website sessions": value(sessions),
-               "Conversions": value("GA4 purchases · Facebook unique tags"),
-               "Data status": "Error" if any(i["id"] in errors for i in subset) or fb and "Facebook Page" in errors
-               else "Partial" if count is not None or any(value(k) is not None for k in values) else "Unavailable"}
-        platform_rows.append(row)
-    # Never combine different visibility definitions or overlapping attribution scopes.
-    columns = st.columns(3)
-    for index, (label, field) in enumerate((("Content Published", "Content published"), ("Views / Impressions", "Views / Impressions"),
-                                           ("Engagements", "Engagements"), ("Link Clicks", "Link clicks"),
-                                           ("Website Sessions", "Website sessions"), ("Conversions / Orders", "Conversions"))):
-        reported = [r[field] for r in platform_rows if r[field] is not None]
-        number = sum(reported) if field == "Content published" and reported else reported[0] if len(reported) == 1 else None
-        contributing = [r["Platform"] for r in platform_rows if r[field] is not None]
-        scope = ", ".join(contributing) or "No reported data"
-        delta = None
-        if len(contributing) == 1 and field in {"Views / Impressions", "Engagements", "Link clicks", "Website sessions", "Conversions"}:
-            name = contributing[0]
-            metric = {"Views / Impressions": "Facebook organic 3-second video views" if name == "Facebook" else "Google organic search impressions",
-                      "Link clicks": "Google organic search clicks",
-                      "Engagements": "Organic article engaged sessions",
-                      "Website sessions": "Facebook uniquely tagged landing sessions" if name == "Facebook" else "Organic article landing sessions",
-                      "Conversions": "GA4 purchases · Facebook unique tags"}[field]
-            series = platform_metrics[name].get(metric, {})
-            if len(scoped_items(items, name)) == 1 or metric.startswith("Facebook organic"):
-                delta = comparable(series, series, start, end, prior_start, prior_end)
-        columns[index % 3].metric(label, f"{number:,.0f}" if number is not None else "—", delta,
-                                  help=f"Reported scope: {scope}. See platform rows for metric definitions. Incompatible totals are not combined.")
-    table(platform_rows, download_name=f"organic-platforms-{platform}-{start}-{end}.csv")
-    st.caption("Partial means some metrics, dates, or content coverage are unavailable. Values total reported activity only. "
-               "All Organic does not add video views to search impressions, or potentially overlapping sessions and conversions. "
-               "Reach is never summed. — means unavailable, not zero.")
-    st.caption("Blog link clicks are Google organic search clicks. Facebook sessions and purchases require unique organic UTM links. "
-               "Blog sessions use GA4 organic channel groups. GA4 purchases are not Shopify orders. "
-               "GA4 engagement rate = organic engaged landing sessions / organic landing sessions; it is not social interaction rate.")
-    st.subheader("Performance Overview")
+    if platform == "Instagram":
+        from frontend.instagram_report import account, reposts
+        account(route, start, end)
+        st.subheader("Original posts and Reels")
+        if not items:
+            st.info("No original posts or Reels in the catalog. Check source status below for the last sync.")
+    else:
+        st.subheader("Organic Performance")
+        platforms = list(PLATFORMS) if platform == "All Organic" else [platform]
+        platform_rows, platform_metrics = [], {}
+        for name in platforms:
+            subset = scoped_items(items, name)
+            values = metrics(subset, details, page if name == "Facebook" else None)
+            platform_metrics[name] = values
+            fb = name == "Facebook"
+            visibility = "Facebook organic 3-second video views" if fb else "Google organic search impressions"
+            sessions = "Facebook uniquely tagged landing sessions" if fb else "Organic article landing sessions"
+            value = lambda label: total(values.get(label, {}), start, end)
+            count = published(items, catalog["sources"], name, start, end)
+            row = {"Platform": name, "Content published": count, "Views / Impressions": value(visibility),
+                   "Visibility definition": visibility if name in ("Facebook", "Shopify Blog") else "Unavailable",
+                   "Reach": None, "Engagements": value("Organic article engaged sessions"),
+                   "Engagement definition": "GA4 organic engaged landing sessions" if name == "Shopify Blog" else "Period interactions unavailable",
+                   "Engagement rate": engagement_rate(values, start, end),
+                   "Link clicks": value("Google organic search clicks"), "Website sessions": value(sessions),
+                   "Conversions": value("GA4 purchases · Facebook unique tags"),
+                   "Data status": "Error" if any(i["id"] in errors for i in subset) or fb and "Facebook Page" in errors
+                   else "Partial" if count is not None or any(value(k) is not None for k in values) else "Unavailable"}
+            platform_rows.append(row)
+        # Never combine different visibility definitions or overlapping attribution scopes.
+        columns = st.columns(3)
+        for index, (label, field) in enumerate((("Content Published", "Content published"), ("Views / Impressions", "Views / Impressions"),
+                                               ("Engagements", "Engagements"), ("Link Clicks", "Link clicks"),
+                                               ("Website Sessions", "Website sessions"), ("Conversions / Orders", "Conversions"))):
+            reported = [r[field] for r in platform_rows if r[field] is not None]
+            number = sum(reported) if field == "Content published" and reported else reported[0] if len(reported) == 1 else None
+            contributing = [r["Platform"] for r in platform_rows if r[field] is not None]
+            scope = ", ".join(contributing) or "No reported data"
+            delta = None
+            if len(contributing) == 1 and field in {"Views / Impressions", "Engagements", "Link clicks", "Website sessions", "Conversions"}:
+                name = contributing[0]
+                metric = {"Views / Impressions": "Facebook organic 3-second video views" if name == "Facebook" else "Google organic search impressions",
+                          "Link clicks": "Google organic search clicks",
+                          "Engagements": "Organic article engaged sessions",
+                          "Website sessions": "Facebook uniquely tagged landing sessions" if name == "Facebook" else "Organic article landing sessions",
+                          "Conversions": "GA4 purchases · Facebook unique tags"}[field]
+                series = platform_metrics[name].get(metric, {})
+                if len(scoped_items(items, name)) == 1 or metric.startswith("Facebook organic"):
+                    delta = comparable(series, series, start, end, prior_start, prior_end)
+            columns[index % 3].metric(label, f"{number:,.0f}" if number is not None else "—", delta,
+                                      help=f"Reported scope: {scope}. See platform rows for metric definitions. Incompatible totals are not combined.")
+        table(platform_rows, download_name=f"organic-platforms-{platform}-{start}-{end}.csv")
+        st.caption("Partial means some metrics, dates, or content coverage are unavailable. Values total reported activity only. "
+                   "All Organic does not add video views to search impressions, or potentially overlapping sessions and conversions. "
+                   "Reach is never summed. — means unavailable, not zero.")
+        st.caption("Blog link clicks are Google organic search clicks. Facebook sessions and purchases require unique organic UTM links. "
+                   "Blog sessions use GA4 organic channel groups. GA4 purchases are not Shopify orders. "
+                   "GA4 engagement rate = organic engaged landing sessions / organic landing sessions; it is not social interaction rate.")
+        st.subheader("Performance Overview")
     publication = st.radio("Content publication", ("Published during selected dates", "All publication dates"),
                            index=0, horizontal=True, key=f"organic-publication:{base}")
     content_items = publication_items(items, start, end, publication == "Published during selected dates")
@@ -172,10 +177,13 @@ def show(base):
                             format_func=lambda key: "All content" if key is None else f"{lookup[key]['title']} · {key}")
     selected_items = scoped_items(content_items, platform, selected)
     values = metrics(selected_items, details, page if selected is None and platform in ("All Organic", "Facebook") else None)
-    cards(values, start, end, allow_comparison=len(selected_items) == 1)
-    st.caption("Comparisons require observations on every day of both periods. Missing dates remain gaps. "
-               "Facebook Page metrics apply only to All content; post lifetime totals are excluded from period KPIs.")
-    st.subheader("Content Performance")
+    if platform == "Instagram":
+        st.caption("The publication filter applies only to original content.")
+    else:
+        cards(values, start, end, allow_comparison=len(selected_items) == 1)
+        st.caption("Comparisons require observations on every day of both periods. Missing dates remain gaps. "
+                   "Facebook Page metrics apply only to All content; post lifetime totals are excluded from period KPIs.")
+        st.subheader("Content Performance")
     mode = st.radio("Content performance basis", ("Lifetime Performance", "Selected Period Performance"),
                     index=0, horizontal=True, key=f"organic-basis:{base}")
     table(content_rows(selected_items, details, start, end, errors, mode),
@@ -202,26 +210,29 @@ def show(base):
                       download_name=f"instagram-availability-{selected}-{end}.csv")
             else:
                 (show_article if lookup[selected]["source"] == "shopify" else show_facebook)(lookup[selected], current)
-    st.subheader("Performance Over Time")
-    chart_metrics = [(k, v) for k, v in values.items() if any(v.get(d) is not None for d in days(prior_start, end))
-                     and "all traffic" not in k and "all article" not in k]
-    for offset in range(0, len(chart_metrics), 2):
-        for col, (label, series) in zip(st.columns(2), chart_metrics[offset:offset + 2]):
-            with col:
-                st.write(label)
-                st.plotly_chart(figure(series, label, start, end), width="stretch", key=f"organic-chart:{label}",
-                                config={"displayModeBar": True, "toImageButtonOptions": {"filename": f"organic-{label}"}})
-    if not chart_metrics:
-        st.info("No daily series are available for this selection.")
-    st.caption("Previous period is aligned by day; hover shows its original date. Net follows are Page-wide, not attributable exclusively to unpaid distribution.")
-    with st.expander("Download daily activity"):
-        table([{"Date": day, "Period": "Selected" if str(start) <= day <= str(end) else "Previous",
-                **{label: series.get(day) for label, series in chart_metrics}} for day in days(prior_start, end)]
-              if chart_metrics else [], download_name=f"organic-daily-{platform}-{selected or 'all'}-{start}-{end}.csv")
-    with st.expander("Website context · may include paid traffic"):
-        st.caption("All-source GA4 blog activity is contextual and excluded from organic headline totals.")
-        table([{"Metric": k, "Reported value": total(v, start, end)} for k, v in values.items()
-               if "all traffic" in k or "all article" in k], download_name=f"organic-context-{platform}-{selected or 'all'}-{start}-{end}.csv")
+    if platform == "Instagram":
+        reposts(route, start, end)
+    else:
+        st.subheader("Performance Over Time")
+        chart_metrics = [(k, v) for k, v in values.items() if any(v.get(d) is not None for d in days(prior_start, end))
+                         and "all traffic" not in k and "all article" not in k]
+        for offset in range(0, len(chart_metrics), 2):
+            for col, (label, series) in zip(st.columns(2), chart_metrics[offset:offset + 2]):
+                with col:
+                    st.write(label)
+                    st.plotly_chart(figure(series, label, start, end), width="stretch", key=f"organic-chart:{label}",
+                                    config={"displayModeBar": True, "toImageButtonOptions": {"filename": f"organic-{label}"}})
+        if not chart_metrics:
+            st.info("No daily series are available for this selection.")
+        st.caption("Previous period is aligned by day; hover shows its original date. Net follows are Page-wide, not attributable exclusively to unpaid distribution.")
+        with st.expander("Download daily activity"):
+            table([{"Date": day, "Period": "Selected" if str(start) <= day <= str(end) else "Previous",
+                    **{label: series.get(day) for label, series in chart_metrics}} for day in days(prior_start, end)]
+                  if chart_metrics else [], download_name=f"organic-daily-{platform}-{selected or 'all'}-{start}-{end}.csv")
+        with st.expander("Website context · may include paid traffic"):
+            st.caption("All-source GA4 blog activity is contextual and excluded from organic headline totals.")
+            table([{"Metric": k, "Reported value": total(v, start, end)} for k, v in values.items()
+                   if "all traffic" in k or "all article" in k], download_name=f"organic-context-{platform}-{selected or 'all'}-{start}-{end}.csv")
     with st.expander("Source status and measurement availability"):
         relevant_sources = set()
         if platform in ("All Organic", "Facebook"):
