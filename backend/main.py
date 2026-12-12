@@ -126,7 +126,9 @@ def instagram_account_report(org: str, start: date, end: date, _member=Depends(m
         raise HTTPException(422, "Choose an ordered range of up to 366 days.")
     if MODE != "live" or environment("CONTENT_ORGANIZATION_ID") != org:
         raise HTTPException(503, "Instagram account reporting is not configured for this organization.")
-    token = environment("CONTENT_INSTAGRAM_ACCESS_TOKEN") or environment("CONTENT_META_PAGE_ACCESS_TOKEN")
+    from backend.connectors.instagram import authorized_read
+    fallback = environment("CONTENT_INSTAGRAM_ACCESS_TOKEN")
+    token = environment("CONTENT_META_PAGE_ACCESS_TOKEN") or fallback
     page = environment("CONTENT_META_PAGE_ID")
     identifier = environment("CONTENT_INSTAGRAM_ACCOUNT_ID")
     version = environment("CONTENT_META_API_VERSION", "v26.0")
@@ -134,7 +136,8 @@ def instagram_account_report(org: str, start: date, end: date, _member=Depends(m
         raise HTTPException(503, "Check the Instagram account ID and credentials on the API service.")
     try:
         with httpx.Client(timeout=5, follow_redirects=False) as client:
-            return report(client, page, identifier, token, version, start, end)
+            return authorized_read(token, fallback, lambda credential: report(
+                client, page, identifier, credential, version, start, end))
     except ContentError as exc:
         raise HTTPException(502, str(exc)) from None
 

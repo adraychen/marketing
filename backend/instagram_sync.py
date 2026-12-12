@@ -10,15 +10,18 @@ from backend.connectors.content import ContentError
 from backend.repositories import database
 
 
-def sync(client, org, page, identifier, token, version):
+def sync(client, org, page, identifier, token, version, fallback=None):
     if not token or not (page or identifier):
         repo.sync_status(org, "instagram", "skipped", message="Instagram account or credential is missing.")
         return True
     try:
         if not re.fullmatch(r"v[0-9]+\.[0-9]+", version) or not re.fullmatch(r"[0-9]+", identifier or page):
             raise ContentError("Use a numeric Instagram account/Page ID and a valid Graph API version.")
-        identifier = identifier or instagram.account(client, page, token, version)
-        items = list(instagram.media(client, identifier, token, version))
+        def discover(credential):
+            account_id = identifier or instagram.account(client, page, credential, version)
+            return account_id, list(instagram.media(client, account_id, credential, version)), credential
+
+        identifier, items, token = instagram.authorized_read(token, fallback, discover)
         with database() as cur:
             repo.write_items(cur, org, "instagram", identifier, items)
             stored = repo.read_items(cur, org, "instagram", identifier)

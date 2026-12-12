@@ -8,6 +8,16 @@ METRICS = ("views", "reach", "likes", "comments", "saved", "shares", "total_inte
 REEL_METRICS = ("ig_reels_avg_watch_time", "ig_reels_video_view_total_time")
 
 
+def authorized_read(primary, fallback, fetch):
+    """Retry a denied read once, before any catalog writes."""
+    try:
+        return fetch(primary)
+    except ContentError as exc:
+        if not fallback or fallback == primary or not str(exc).endswith(("Authentication failed", "Permission unavailable")):
+            raise
+        return fetch(fallback)
+
+
 def account(client, page, token, version):
     states = {}
     body = facebook_reader(client, token, states)(

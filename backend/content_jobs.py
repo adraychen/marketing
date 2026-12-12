@@ -447,7 +447,8 @@ def main(argv=None, platforms=None):
         if "instagram" in selected and (platforms or environment("CONTENT_INSTAGRAM_SYNC_ENABLED").lower() == "true"):
             from backend.instagram_sync import sync as sync_instagram
             failed |= sync_instagram(client, org, page, environment("CONTENT_INSTAGRAM_ACCOUNT_ID"),
-                                     environment("CONTENT_INSTAGRAM_ACCESS_TOKEN") or meta_token, version)
+                                     meta_token or environment("CONTENT_INSTAGRAM_ACCESS_TOKEN"), version,
+                                     fallback=environment("CONTENT_INSTAGRAM_ACCESS_TOKEN"))
         if "shopify" in selected:
             failed |= discovery(client, org, "shopify", shop,
                                 shop_token or (shop_client_secret if shop_client_id else ""), fetch_articles)
