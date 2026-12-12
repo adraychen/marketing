@@ -106,8 +106,9 @@ def show(base):
             except APIError as exc:
                 errors["Facebook Page"] = str(exc)
     if platform == "Instagram":
-        from frontend.instagram_report import account, reposts
+        from frontend.instagram_report import account, campaigns, reposts
         account(route, start, end)
+        campaigns(route, start, end)
         st.subheader("Original posts and Reels")
         if not items:
             st.info("No original posts or Reels in the catalog. Check source status below for the last sync.")
@@ -245,7 +246,7 @@ def show(base):
               download_name=f"organic-sources-{platform}.csv")
         for key, message in errors.items():
             st.warning(f"{lookup.get(key, {}).get('title', key)}: {message}")
-        st.caption("Instagram requires an authorized professional account; Reddit organic imports are not connected. Ads integrations are not used as organic sources. "
+        st.caption("Instagram requires an authorized professional account; Reddit organic imports are not connected. Paid placement metrics are separate from organic content. "
                    "Facebook post reach, daily interactions and daily outbound clicks are unavailable in the current import. "
                    "No lifetime differences or estimates are substituted. Existing API availability and manual observations remain in the tools below.")
     if platform in ("All Organic", "Facebook", "Shopify Blog"):

@@ -12,7 +12,7 @@ def account(route, start, end):
     st.subheader("Account performance")
     st.caption("Account totals may include ads. They cannot be assigned to individual reposts. "
                "Followers and published media reflect the current profile. Choose up to 30 days for insights.")
-    key = "instagram-account:" + route
+    key = "instagram-account-v2:" + route
     period = (str(start), str(end))
     refresh = st.button("Refresh account insights", key=key + ":refresh")
     if refresh or st.session_state.get(key, (None,))[0] != period:
@@ -28,6 +28,12 @@ def account(route, start, end):
     for col, label in zip(st.columns(3), ("Views", "Accounts reached", "Followers")):
         value = values.get(label)
         col.metric(label, "—" if value is None else f"{value:,}")
+    st.markdown("#### Paid and organic attribution")
+    st.caption("Paid is the AD category in Instagram Insights. Organic is shown only when explicitly reported. "
+               "A blank means no separate figure. Viewers can overlap across media types. "
+               "Profile visits, link taps and website clicks have no paid split.")
+    columns = ["Metric", "Value", "Paid", "Organic", "Attribution", "Media breakdown"]
+    rows = [{**{k: row.get(k) for k in columns}, **row} for row in rows]
     table(rows, download_name=f"instagram-account-{start}-{end}.csv")
 
 
@@ -76,3 +82,27 @@ def reposts(route, start, end):
     # Keep integer counts intact when mixed with blank CSV cells.
     table([{k: str(v) if type(v) is int else v for k, v in row.items()} for row in rows],
           download_name=f"instagram-reposts-{start}-{end}.csv")
+
+def campaigns(route, start, end):
+    st.markdown("#### Paid Instagram delivery by campaign and ad")
+    st.caption("Instagram placements only, in the ad account time zone. Impressions and ad clicks are separate "
+               "from account views and website clicks. Do not add the two reports together.")
+    key = "instagram-campaigns:" + route
+    period = (str(start), str(end))
+    if st.button("Refresh campaign matches", key=key + ":refresh") or st.session_state.get(key, (None,))[0] != period:
+        try:
+            data = call(route + "/instagram-campaigns", params=dict(zip(("start", "end"), period)), timeout=60)
+        except APIError as exc:
+            st.warning(str(exc))
+            return
+        st.session_state[key] = period, data
+    data = st.session_state[key][1]
+    if not data:
+        st.info("No Instagram placement rows available for these dates.")
+        return
+    if any(r.get("Coverage") != "Covered" for r in data):
+        st.warning("Paid delivery coverage is partial or stale. Totals include imported dates only.")
+    st.caption("Each ad appears once per campaign. Source and effective Instagram IDs come from the latest "
+               "creative metadata. An exact match links the ad to a synced original. A missing match does "
+               "not prove organic delivery. Creative changes may affect historical matches.")
+    table(data, download_name=f"instagram-campaigns-{start}-{end}.csv")

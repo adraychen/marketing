@@ -67,12 +67,12 @@ def show_overview(base, catalog, start, end):
     table([{"Platform": "Facebook", "Content published": published("facebook"),
             **totals, "Data status": fb_status},
            {"Platform": "Instagram", "Content published": "—",
-            **{label: "—" for label in fields}, "Data status": "Untracked"}])
+            **{label: "—" for label in fields}, "Data status": "See Instagram report"}])
     st.caption("Facebook metrics are lifetime totals for imported posts and Reels published in the selected UTC period, "
                "using each item's latest observation within that period—not activity during the period. "
                "Interactions = reactions + comments + shares; a total is unavailable if any included item lacks a component. "
                "Post clicks include more than website link clicks. Views may include paid distribution; they are not impressions or unique reach.")
-    st.caption("Instagram content tracking is not connected. Instagram referrals are not attributed to owned posts or Reels. "
+    st.caption("See Organic Marketing > Instagram for account attribution and paid campaign matches. "
                "Post details and measurement limitations remain under Organic Marketing.")
 
 

@@ -9,6 +9,21 @@ PERIOD = {"views": "Views", "reach": "Accounts reached", "total_interactions": "
           "website_clicks": "Website clicks"}
 
 
+def attribution(total):
+    # Media products are not mutually exclusive audiences. Never sum reach
+    # or infer organic activity by subtracting ads from a different metric.
+    products = {}
+    for group in total.get("breakdowns") or []:
+        if group.get("dimension_keys") != ["media_product_type"]:
+            continue
+        for result in group.get("results") or []:
+            dims, value = result.get("dimension_values") or [], result.get("value")
+            if len(dims) == 1 and type(value) is int and value >= 0:
+                products[dims[0]] = value
+    return {"Paid": products.get("AD"), "Organic": products.get("ORGANIC"),
+            "Media breakdown": ", ".join(f"{k} {v}" for k, v in products.items()) or None}
+
+
 def report(client, page, identifier, token, version, start, end):
     identifier = identifier or instagram.account(client, page, token, version)
     url = f"https://graph.facebook.com/{version}/{identifier}"
@@ -38,13 +53,25 @@ def report(client, page, identifier, token, version, start, end):
 
     for key, label in PERIOD.items():
         value = None
+        total = {}
         if (end - start).days >= 30:
             states[key] = "Select up to 30 days"
         else:
-            body = read(url + "/insights", {"metric": key, "period": "day", "metric_type": "total_value",
-                        "since": midnight(start), "until": midnight(end + timedelta(days=1))}, key)
+            params = {"metric": key, "period": "day", "metric_type": "total_value",
+                      "since": midnight(start), "until": midnight(end + timedelta(days=1))}
+            body = {}
+            if key in ("views", "reach", "total_interactions"):
+                body = read(url + "/insights", dict(params, breakdown="media_product_type"), key)
+            if not body.get("data"):
+                body = read(url + "/insights", params, key)
             for entry in body.get("data") or []:
                 if entry.get("name") == key and entry.get("period") == "day":
-                    value = (entry.get("total_value") or {}).get("value")
+                    total = entry.get("total_value") or {}
+                    value = total.get("value")
         add(key, label, value)
+        split = attribution(total)
+        rows[-1].update(split)
+        rows[-1]["Attribution"] = ("Unavailable" if rows[-1]["Value"] is None else
+                                  "Paid covers total" if value and split["Paid"] == value else
+                                  "See breakdown" if split["Media breakdown"] else "Unattributed")
     return rows

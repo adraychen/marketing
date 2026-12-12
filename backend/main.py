@@ -297,6 +297,24 @@ def meta_ads_report(org: str, start: date, end: date, _member=Depends(member)):
         raise HTTPException(503,str(exc)) from None
 
 
+@app.get("/orgs/{org}/content/instagram-campaigns")
+def instagram_campaigns(org: str, start: date, end: date, membership=Depends(member)):
+    from backend.content_jobs import environment
+    from backend.instagram_campaigns import delivery
+
+    if MODE != "live" or environment("CONTENT_ORGANIZATION_ID") != org:
+        raise HTTPException(503, "Instagram campaign reporting is not configured.")
+    ads = meta_ads_report(org, start, end, membership)
+    config = meta_ads.configuration(org)
+    identifier = environment("CONTENT_INSTAGRAM_ACCOUNT_ID")
+    with meta_ads.database() as cur:
+        originals = content_repository.read_items(cur, org, "instagram", identifier)
+    owned = {r["external_id"]: r["url"] for r in originals}
+    with httpx.Client(timeout=6, follow_redirects=False) as client:
+        reader = meta_ads.Reader(client, config) if config else None
+        return delivery(ads, owned, reader)
+
+
 @app.post("/orgs/{org}/meta-ads/sync")
 def meta_ads_sync(org: str, membership=Depends(member)):
     if MODE != "live" or membership["role"] != "admin":
