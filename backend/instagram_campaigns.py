@@ -111,9 +111,13 @@ def delivery(report, owned, reader):
             if all(v is not None for v in values):
                 return float(sum(Decimal(str(v)) for v in values))
 
+        from backend.meta_purchase_metrics import purchase_totals
+        purchases = purchase_totals(observations, amount("spend"), report.get("platform_coverage", False))
         output.append({"Campaign": latest.get("campaign_name"), "Ad": latest.get("ad_name"),
                        "Spend": amount("spend"), "Currency": latest.get("currency"),
                        "Impressions": amount("impressions"), "Ad clicks": amount("clicks"),
+                       "Purchases": purchases["website_purchases"], "Purchase coverage": purchases["website_purchases_status"],
+                       "Purchase value": purchases["website_purchase_value"], "Value coverage": purchases["website_purchase_value_status"],
                        "Catalog match": status, "Source media ID": source, "Effective media ID": effective,
                        "Original URL": " | ".join(owned[m] for m in matches if owned[m]) or None,
                        "Campaign ID": campaign, "Ad ID": ad, "Creative ID": creative,

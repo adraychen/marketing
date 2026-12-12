@@ -57,7 +57,15 @@ def show(base, analysis=False, org_id=None):
     prior_start, prior_end = previous_period(start, end)
     st.caption(f"{start} to {end} · Previous period {prior_start} to {prior_end}. Activity uses source reporting dates; publication counts use UTC.")
     route = f"{base}/content"
+    from frontend.organic_conversions import attach, links
     catalog = call(route)
+    commerce = {}
+    if platform != "Reddit":
+        try:
+            commerce = call(base + "/commerce", params={"start": str(start), "end": str(end)})
+        except APIError as exc:
+            commerce = {"error": True}
+            st.warning(f"Website conversion report unavailable. {exc}")
     items = scoped_items(catalog["items"], platform)
     details, errors = {}, {}
     page = {"page": [], "availability": [], "manual": [], "pages": []}
@@ -118,12 +126,13 @@ def show(base, analysis=False, org_id=None):
                             "Visibility definition": "Organic views"})
                 if any(v is not None for v in organic.values()):
                     row["Data status"] = "Partial"
+            attach(row, commerce)
             platform_rows.append(row)
         # Never combine different visibility definitions or overlapping attribution scopes.
         columns = st.columns(3)
         for index, (label, field) in enumerate((("Content Published", "Content published"), ("Views / Impressions", "Views / Impressions"),
                                                ("Engagements", "Engagements"), ("Link Clicks", "Link clicks"),
-                                               ("Website Sessions", "Website sessions"), ("Conversions / Orders", "Conversions"))):
+                                               ("Website Sessions", "Website sessions"), ("GA4 purchases", "Conversions"))):
             reported = [r[field] for r in platform_rows if r[field] is not None]
             number = sum(reported) if field == "Content published" and reported else reported[0] if len(reported) == 1 else None
             contributing = [r["Platform"] for r in platform_rows if r[field] is not None]
@@ -137,12 +146,14 @@ def show(base, analysis=False, org_id=None):
                           "Website sessions": "Facebook uniquely tagged landing sessions" if name == "Facebook" else "Organic article landing sessions",
                           "Conversions": "GA4 purchases · Facebook unique tags"}[field]
                 series = platform_metrics[name].get(metric, {})
-                if len(scoped_items(items, name)) == 1 or metric.startswith("Facebook organic"):
+                if (len(scoped_items(items, name)) == 1 or metric.startswith("Facebook organic")) and not (field in ("Website sessions", "Conversions") and platform_rows[platforms.index(name)].get("Tagged sessions") is not None):
                     delta = comparable(series, series, start, end, prior_start, prior_end)
             if not reported:
                 continue
             columns[index % 3].metric(label, f"{number:,.0f}" if number is not None else "—", delta,
                                       help=f"Reported scope: {scope}. See platform rows for metric definitions. Incompatible totals are not combined.")
+        st.caption("GA4 counts purchases from tagged sessions. Shopify credits eligible orders to the last tagged visit. These can describe the same purchase. A blank means there is no verified figure.")
+        platform_rows = [{**{k: r.get(k) for k in ("Platform", "Content published", "GA4 purchases", "Shopify orders", "Shopify revenue", "GA4 attribution", "Shopify attribution")}, **r} for r in platform_rows]
         table(platform_rows, download_name=f"organic-platforms-{platform}-{start}-{end}.csv")
         st.caption("Reported dates only. Facebook uses organic 3-second video views and uniquely tagged traffic. Instagram needs a separate organic figure and a range of up to 30 days.")
     st.subheader("Content by publication date")
@@ -160,7 +171,13 @@ def show(base, analysis=False, org_id=None):
     values = {k: v for k, v in values.items() if "all traffic" not in k and "all article" not in k and "Page-wide" not in k}
     mode = st.radio("Content performance basis", ("Lifetime Performance", "Selected Period Performance"),
                     index=0, horizontal=True, key=f"organic-basis:{base}")
-    rows = content_rows(selected_items, details, start, end, errors, mode if analysis else "Selected Period Performance")
+    def measured(subset):
+        result = content_rows(subset, details, start, end, errors, mode if analysis else "Selected Period Performance")
+        for row in result:
+            attach(row, commerce, item=True)
+        return result
+
+    rows = measured(selected_items)
     prefix = "content-review" if analysis else "organic-content"
     if analysis:
         goals = {"Awareness": ("Views / Impressions", "Test a stronger opening or cover"),
@@ -171,7 +188,7 @@ def show(base, analysis=False, org_id=None):
                  "Sales": ("Purchases / sessions %", "Test the landing page offer")}
         goal = st.radio("Content goal", list(goals), horizontal=True)
         metric, test = goals[goal]
-        peers = content_rows(content_items, details, start, end, errors, mode) if selected else rows
+        peers = measured(content_items) if selected else rows
         ranked = review([enrich(r, end) for r in peers], metric, cohort, test)
         rows = [r for r in ranked if selected is None or r["Content ID"] == selected]
         st.caption("Medians require three measured items of the same platform, format, basis and age in days (0–2, 3–6, 7–29, 30+). Suggestions are hypotheses. Compare similar video lengths.")
@@ -183,17 +200,26 @@ def show(base, analysis=False, org_id=None):
                 if mode == "Lifetime Performance":
                     r["Performance basis"] = mode
                 if r["Data status"] != "Error":
-                    r["Data status"] = "Partial" if any(r[k] is not None for k in ("Website sessions", "Conversions")) else "Unavailable"
+                    r["Data status"] = "Partial" if any(r.get(k) is not None for k in ("Website sessions", "Conversions", "Shopify orders")) else "Unavailable"
     if platform == "Instagram" and not rows:
         st.info("No original posts or Reels match these filters. Reposts are tracked separately.")
     if org_id and not analysis:
         st.button("Review post and Reel performance across all distribution", on_click=st.session_state.update,
                   args=({f"nav:{org_id}": "Reports & AI Insights", f"report:{org_id}": "Content performance"},))
     if rows:
-        first = ["Item", metric, "Group median", "Next test"] if analysis else ["Content", "Website sessions", "Conversions"]
+        first = ["Item", metric, "Group median", "Next test"] if analysis else ["Content", "Website sessions", "Conversions", "Shopify orders", "Shopify revenue"]
         first += ["Platform", "Content type", "Publication date (UTC)", "Data status"]
         rows = [{**{k: r.get(k) for k in first}, **r} for r in rows]
     table(rows, download_name=f"{prefix}-{platform}-{selected or 'all'}-{mode.replace(' ', '-')}-{publication.replace(' ', '-')}-{start}-{end}.csv")
+    if rows and not analysis and platform != "Reddit":
+        with st.expander("Create tracking links for these items"):
+            st.caption("Use each link only for its named item. Choose a product or collection page, then copy the URL to the post or a dedicated profile link. Existing UTM tags are replaced. These links track future clicks.")
+            destination = st.text_input("Store destination", "https://okoostore.com/", key=f"store-link:{base}")
+            if isinstance(destination, str) and destination:
+                try:
+                    table(links(rows, destination), download_name=f"tracking-links-{platform}-{start}-{end}.csv")
+                except ValueError as exc:
+                    st.warning(str(exc))
     if analysis and selected is not None and selected in details and not st.session_state.get(tools_key, False):
         from frontend.content_marketing import external_link, show_article, show_facebook
         external_link(lookup[selected].get("url"), "Open published content")

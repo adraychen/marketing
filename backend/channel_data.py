@@ -10,8 +10,8 @@ from backend.channels import classify
 
 DIMENSIONS = ("date", "sessionSource", "sessionMedium", "sessionCampaignName", "sessionManualSource",
               "sessionManualMedium", "sessionManualCampaignName", "sessionManualAdContent", "sessionManualTerm")
-METRICS = ("sessions", "itemViewEvents", "addToCarts", "checkouts", "ecommercePurchases", "purchaseRevenue")
-LABELS = ("sessions", "product_views", "add_to_carts", "checkouts", "ga4_purchases", "ga4_purchase_revenue")
+METRICS = ("sessions", "itemViewEvents", "addToCarts", "checkouts", "ecommercePurchases", "purchaseRevenue", "engagedSessions")
+LABELS = ("sessions", "product_views", "add_to_carts", "checkouts", "ga4_purchases", "ga4_purchase_revenue", "engaged_sessions")
 
 
 def collect(client, prop, zone, start, end):

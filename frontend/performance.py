@@ -6,6 +6,7 @@ from statistics import median
 import streamlit as st
 
 from frontend.views import table
+from backend.meta_purchase_metrics import purchase_totals
 
 
 def divide(a, b, factor=1):
@@ -29,18 +30,25 @@ def paid_rows(data, level, currency):
         spend, impressions, clicks, links, visits, sales, value = [
             complete(rows, k) for k in ("spend", "impressions", "clicks", "inline_link_clicks",
                                         "landing_page_views", "website_purchases", "website_purchase_value")]
+        purchases = purchase_totals(rows, spend, data.get("coverage", False))
+        sale_total = purchases["website_purchases_status"] == "Reported total"
+        value_total = purchases["website_purchase_value_status"] == "Reported total"
         creative = ads.get(identifier, {}).get("creative") if level == "ad" else None
         creative = creative if isinstance(creative, dict) else {}
         settings = {x.get("attribution_setting") for x in rows}
         attribution = next(iter(settings)) if len(settings) == 1 else None
         output.append({"Item": r.get(level + "_name") or identifier, "Objective": objectives.get(campaign),
-                       "Spend": spend, "Purchases": sales, "CPA": divide(spend, sales), "ROAS": divide(value, spend),
-                       "Revenue": value, "Impressions": impressions, "CPM": divide(spend, impressions, 1000),
+                       "Spend": spend, "Purchases": purchases["website_purchases"],
+                       "Purchase coverage": purchases["website_purchases_status"],
+                       "Value coverage": purchases["website_purchase_value_status"],
+                       "CPA": divide(spend, sales) if sale_total else None,
+                       "ROAS": divide(value, spend) if value_total else None,
+                       "Revenue": purchases["website_purchase_value"], "Impressions": impressions, "CPM": divide(spend, impressions, 1000),
                        "Clicks": clicks, "CTR %": divide(clicks, impressions, 100), "CPC": divide(spend, clicks),
                        "Link clicks": links, "Link CTR %": divide(links, impressions, 100),
                        "Cost per link click": divide(spend, links), "Landing page views": visits,
                        "Visits / link clicks %": divide(visits, links, 100),
-                       "Purchases / visits %": divide(sales, visits, 100),
+                       "Purchases / visits %": divide(sales, visits, 100) if sale_total else None,
                        "Days reported": len({x["day"] for x in rows}), "Currency": currency,
                        "Attribution": attribution, "Campaign": r.get("campaign_name"), "Ad set": r.get("adset_name") if level != "campaign" else None,
                        "Headline": creative.get("title"), "Copy": creative.get("body"),
@@ -90,7 +98,7 @@ def social(base, placement, data, previous, start, end, currency, selected):
         for row in rows:
             if now["coverage"] and prior["coverage"]:
                 row["Previous " + metric] = old.get((row["Campaign ID"], row["Item ID"]), {}).get(metric)
-        st.caption("Median requires three measured items with the same campaign objective. Check spend, days and purchase counts before scaling. Missing daily inputs leave the item metric blank.")
+        st.caption("Median requires three measured items with the same campaign objective. Check spend, days and purchase counts before scaling. Reported subtotals show known purchases. Related rates require complete reporting.")
         def peer_group(r):
             if not now["coverage"] or now["stale"]:
                 return (None,)

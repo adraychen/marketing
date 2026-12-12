@@ -11,7 +11,7 @@ def test_placement_and_missing_metrics():
     row = dict(ad_id="a", day="2026-01-01", campaign_id="c", publisher_platform="instagram",
                spend=10, impressions=200, clicks=6, inline_link_clicks=4, website_purchases=0,
                website_purchase_value=0, landing_page_views=3)
-    data = dict(platform_daily=[row, dict(row, publisher_platform="facebook", spend=100)],
+    data = dict(platform_coverage=True, platform_daily=[row, dict(row, publisher_platform="facebook", spend=100)],
                 campaigns=[dict(id="c", objective="Sales", status="PAUSED")])
     item, = paid_rows(platform_scope(data, "instagram"), "ad", "CAD")
     assert item["ROAS"] == 0 and item["CPA"] is None

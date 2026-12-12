@@ -82,7 +82,7 @@ def test_ga4_manual_utm_collection_and_missing_data(monkeypatch):
         captured.append(json.loads(request.content))
         return httpx.Response(200, json={"metadata": {"timeZone": "America/Toronto", "currencyCode": "CAD"},
             "rows": [{"dimensionValues": [{"value": x} for x in dimensions],
-                      "metricValues": [{"value": x} for x in ["3", "2", "0", "0", "0", "0"]]}], "rowCount": 1})
+                      "metricValues": [{"value": x} for x in ["3", "2", "0", "0", "0", "0", "1"]]}], "rowCount": 1})
     with httpx.Client(transport=httpx.MockTransport(transport)) as client:
         rows, currency = channel_data.collect(client, "123", "America/Toronto", date(2026, 11, 1), date(2026, 11, 16))
     report = channel_data.report_rows(rows, owned_tags(registry()), "America/Toronto")

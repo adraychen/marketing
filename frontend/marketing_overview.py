@@ -92,10 +92,8 @@ def show_paid_summary(rows, meta_platform_rows=None, *, budget=False):
             conversions = row['Meta website purchases']
         value = next((row[k] for k in ("Google Ads conversion value", "Meta website purchase value",
                      "Purchase value", "ChatGPT attributed sales", "Reddit purchase value") if k in row), None)
-        if row.get("Purchase coverage") == "Reported subtotal":
-            conversions = None
-        if row.get("Value coverage") == "Reported subtotal":
-            value = None
+        purchase_partial = row.get("Purchase coverage") == "Reported subtotal"
+        value_partial = row.get("Value coverage") == "Reported subtotal"
         cpm = ratio(row.get("Spend"), row.get("Impressions"))
         check = {"Budget review": budget_check(row, conversions, value, target, minimum)} if target is not None else {}
         summary.append({"Platform": label, **check,
@@ -105,14 +103,16 @@ def show_paid_summary(rows, meta_platform_rows=None, *, budget=False):
                         "CTR": number(ratio(row.get("Clicks"), row.get("Impressions")), "percent", currency),
                         "Avg. CPC": number(ratio(row.get("Spend"), row.get("Clicks")), "money", currency),
                         "Conversions": f"{conversions:,.2f}".rstrip("0").rstrip(".") if conversions is not None else "—",
-                        "Cost per conversion": number(ratio(row.get("Spend"), conversions), "money", currency),
+                        "Purchase coverage": row.get("Purchase coverage"),
+                        "Value coverage": row.get("Value coverage"),
+                        "Cost per conversion": None if purchase_partial else number(ratio(row.get("Spend"), conversions), "money", currency),
                         "CPM": number(cpm * 1000 if cpm is not None else None, "money", currency),
                         "Conversion value": number(value, "money", currency),
-                        "ROAS": number(ratio(value, row.get("Spend")), "multiple", currency),
+                        "ROAS": None if value_partial else number(ratio(value, row.get("Spend")), "multiple", currency),
                         "Data status": statuses.get(row.get("Status"), "Unavailable")})
     table(summary)
     st.caption("Compare cost per result and return only for matching goals, attribution windows and currency. Meta uses website purchases. Google and ChatGPT can include other goals. Reddit uses attributed purchases.")
-    st.caption("Combined spend uses the Meta account total once. Incomplete Meta purchase totals are excluded from comparisons.")
+    st.caption("Combined spend uses the Meta account total once. Reported subtotals include known purchases. Missing rows leave related ratios and budget recommendations unavailable.")
     if any(row.get("Status") != "Imported" for row in rows):
         with st.expander("Data availability"):
             table([{"Platform": row["Platform"], "Account": row.get("Account"), "Status": row.get("Status")}
@@ -135,7 +135,11 @@ def show_marketing_overview(base, mode, *, paid_only=False):
     st.caption(f"{start} to {end} · Previous period {prior_start} to {prior_end}. "
                "Google Ads dates follow each account's reporting time zone.")
     if not paid_only:
-        show_commerce(base, start, end, prior_start, prior_end)
+        commerce_data = show_commerce(base, start, end, prior_start, prior_end)
+    else:
+        from frontend.commerce import load_commerce
+        commerce_data = load_commerce(base, start, end)
+    meta = {}
 
     st.subheader("Paid advertising")
     rows = list(google_rows(base, start, end))
@@ -188,6 +192,12 @@ def show_marketing_overview(base, mode, *, paid_only=False):
     except APIError:
         rows.append({"Platform": "Reddit Ads", "Status": "Not connected or migration needed"})
     show_paid_summary(rows, meta_platform_rows, budget=paid_only)
+    from frontend.organic_conversions import paid_evidence
+    evidence = paid_evidence(meta, commerce_data, start, end)
+    if evidence:
+        with st.expander("Check Meta purchases against website tags"):
+            st.caption("Each source credits purchases independently. Website tags can name a different platform from the ad placement. Do not add these rows together. Shopify dates show the first order for each tag group.")
+            table(evidence, download_name=f"paid-attribution-{start}-{end}.csv")
     if paid_only:
         return
 
@@ -198,4 +208,4 @@ def show_marketing_overview(base, mode, *, paid_only=False):
         st.warning(str(exc))
         return
     from frontend.organic_summary import show_overview
-    show_overview(base, catalog, start, end)
+    show_overview(base, catalog, start, end, commerce_data)

@@ -2,7 +2,9 @@
 from urllib.parse import parse_qs, urlsplit
 from datetime import datetime, timezone
 
-VERSION = "2026-11-17.1"
+from backend.organic_links import tags as item_tags
+
+VERSION = "2026-12-12.1"
 CHANNELS = ("Google Paid Search", "Google Organic Search", "Meta Paid — Facebook", "Meta Paid — Instagram",
             "Facebook Organic Content", "Facebook Referral — Unattributed", "Instagram Organic Content",
             "Instagram Referral — Unattributed", "Shopify Blog / Organic Search", "Other Referral", "Direct / Unknown",
@@ -14,7 +16,10 @@ def owned_tags(items):
     """Only a unique, imported content item establishes an owned-content match."""
     tags = {}
     for item in items:
-        for url in item.get("data", {}).get("links", []):
+        if item.get("id") and item["source"] in {"facebook", "instagram", "shopify"}:
+            key = item_tags(item["source"], item["id"])
+            tags.setdefault(key, set()).add((item["source"], str(item["external_id"]), str(item.get("published_at") or "")))
+        for url in (item.get("data") or {}).get("links") or []:
             try:
                 query = parse_qs(urlsplit(url).query)
             except ValueError:
@@ -73,7 +78,10 @@ def classify(raw, owned=None, landing_path=None, occurred_at=None):
         else:
             channel, reason = platform + " Referral — Unattributed", "Platform origin only; no unique owned-content match"
     elif source == "shopify_blog" and medium == "content":
-        channel, reason = "Shopify Blog / Organic Search", "Explicit Shopify blog source/medium tag; no article attribution"
+        channel, reason = "Shopify Blog / Organic Search", "Explicit Shopify blog source/medium tag"
+        if match and match[0] == "shopify":
+            content_id = match[1]
+            reason = "Unique tagged article link"
     elif medium == "referral" and source not in {"", "(direct)", "(not set)"}:
         channel, reason = "Other Referral", "Referral source without owned-campaign evidence"
     return {"channel": channel, "classification_version": VERSION, "classification_reason": reason,

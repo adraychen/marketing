@@ -1,0 +1,90 @@
+"""Separate tagged GA4 sessions from Shopify last-visit orders."""
+from backend.organic_links import SOURCES, tracked_url
+
+GA = {"Tagged sessions": "sessions", "Engaged sessions": "engaged_sessions",
+      "Product views": "product_views", "Adds to cart": "add_to_carts", "Checkouts": "checkouts",
+      "GA4 purchases": "ga4_purchases", "GA4 revenue": "ga4_purchase_revenue"}
+SHOP = {"Shopify orders": "purchases", "Shopify revenue": "revenue"}
+
+
+def outcomes(data, platform, external_id=None):
+    channel = "Shopify Blog / Organic Search" if platform == "Shopify Blog" else platform + " Organic Content"
+    result = {}
+    for source, key, label, metrics, account in (
+            ("ga4_channels", "channel_ga4", "GA4", GA, "property_id"),
+            ("shopify_orders", "orders", "Shopify", SHOP, "shop")):
+        coverage = [r for r in data.get("coverage", []) if r["source"] == source]
+        rows = [r for r in data.get(key, []) if r.get("channel") == channel and r.get("content_id")
+                and (external_id is None or str(r["content_id"]) == str(external_id))]
+        scopes = {(r.get(account), r.get("currency"), r.get("timezone")) for r in rows}
+        if data.get("error") or not coverage:
+            state = "Unavailable"
+        elif len(coverage) != 1 or len(scopes) > 1:
+            state = "Multiple reporting scopes"
+        elif not coverage[0].get("complete"):
+            state = "Outside import coverage"
+        elif not rows:
+            state = "No matched tags"
+        else:
+            state = "Stale import" if coverage[0].get("stale") else "Matched"
+        if state not in ("Matched", "Stale import"):
+            rows = []
+        result[label + " attribution"] = state
+        result[label + " currency"] = rows[0].get("currency") if rows else None
+        for title, field in metrics.items():
+            values = [r.get(field) for r in rows]
+            result[title] = sum(map(float, values)) if values and None not in values else None
+    sessions, purchases = result["Tagged sessions"], result["GA4 purchases"]
+    orders, revenue = result["Shopify orders"], result["Shopify revenue"]
+    result["GA4 purchases / sessions %"] = 100 * purchases / sessions if sessions and purchases is not None else None
+    result["Shopify average order value"] = revenue / orders if orders and revenue is not None else None
+    return result
+
+
+def attach(row, data, item=False):
+    platform = row["Platform"]
+    if platform not in SOURCES:
+        return
+    identifier = row.get("Platform ID") if item else None
+    if item and not identifier:
+        return
+    result = outcomes(data, platform, identifier)
+    row.update(result)
+    if result["Tagged sessions"] is not None or result["GA4 purchases"] is not None:
+        if platform != "Shopify Blog":
+            row["Website sessions"] = result["Tagged sessions"]
+            row["Conversions"] = result["GA4 purchases"]
+            row["Conversion source"] = "GA4 manual tags"
+    elif row.get("Conversions") is not None:
+        row["Conversion source"] = "GA4 unique landing tag"
+    if row.get("Data status") == "Unavailable" and any(result[k] is not None for k in (*GA, *SHOP)):
+        row["Data status"] = "Partial"
+
+
+def links(rows, destination):
+    return [{"Content": r["Content"], "Platform": r["Platform"], "Content ID": r["Content ID"],
+             "Tracking URL": tracked_url(destination, r["Platform"], r["Content ID"])}
+            for r in rows if r["Platform"] in SOURCES and r.get("Content ID")]
+
+
+def paid_evidence(meta, commerce, start, end):
+    """Parallel evidence only. There is no transaction key in placement reports."""
+    rows = []
+    for r in meta.get("platform_daily", []):
+        if (r.get("website_purchases") or 0) > 0:
+            rows.append({"Source": "Meta placement", "Platform": r.get("publisher_platform"),
+                         "Date": r["day"], "Purchases": r["website_purchases"],
+                         "Value": r.get("website_purchase_value"), "Currency": r.get("currency"),
+                         "Campaign": r.get("campaign_name"), "Ad or content tag": r.get("ad_name")})
+    for key, label, count, value in (("channel_ga4", "GA4 session", "ga4_purchases", "ga4_purchase_revenue"),
+                                     ("orders", "Shopify last visit", "purchases", "revenue")):
+        for r in commerce.get(key, []):
+            if not r.get("channel", "").startswith("Meta Paid") or not r.get(count):
+                continue
+            tags = r.get("raw_attribution") or {}
+            rows.append({"Source": label, "Platform": tags.get("source"),
+                         "Date": str(r.get("day") or r.get("first_order_at") or "")[:10],
+                         "Purchases": r[count], "Value": float(r[value]) if r.get(value) is not None else None,
+                         "Currency": r.get("currency"), "Campaign": tags.get("campaign"),
+                         "Ad or content tag": tags.get("content")})
+    return rows

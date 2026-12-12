@@ -27,7 +27,7 @@ def post_total(rows, fields):
     return f"{sum(values):,.0f}"
 
 
-def show_overview(base, catalog, start, end):
+def show_overview(base, catalog, start, end, commerce_data=None):
     runs = {row["source"]: row for row in catalog["sources"]}
 
     def published(source):
@@ -52,8 +52,10 @@ def show_overview(base, catalog, start, end):
                "— means unavailable or multiple reporting properties. Article details are under Organic Marketing → Shopify Blog.")
 
     st.markdown("#### Posts and Reels published")
-    table([{"Platform": name, "Content published": published(name.lower())}
-           for name in ("Facebook", "Instagram")])
+    from frontend.organic_conversions import outcomes
+    table([{"Platform": name, "Content published": published(name.lower()), **outcomes(commerce_data or {}, name)}
+           for name in ("Facebook", "Instagram")], download_name=f"organic-social-{start}-{end}.csv")
+    st.caption("Tagged purchases use the selected dates. GA4 and Shopify may count the same sale. No matched tags means attribution is unknown.")
     st.caption("See Reports & AI Insights → Content performance for lifetime observations across distribution types.")
 
 
