@@ -86,9 +86,21 @@ def test_demo_launch_and_all_pages(tmp_path, monkeypatch):
         assert app.success[0].value == "Draft saved."
 
         app.sidebar.radio[0].set_value("Organic Marketing").run()
-        assert app.title[0].value == "Facebook Organic"
+        assert not app.exception and not app.error
+        assert app.title[0].value == "Organic Marketing"
+        assert next(w for w in app.radio if w.label == "Content performance basis").value == "Lifetime Performance"
+        cutoff = next(w for w in app.radio if w.label == "Lifetime observation")
+        assert cutoff.value == "Through selected end date"
+        cutoff.set_value("Latest available").run()
+        assert not app.exception and not app.error
+        assert next(w for w in app.radio if w.label == "Lifetime observation").value == "Latest available"
+        assert any(button.label == "Download table as CSV" for button in app.get("download_button"))
+
+        next(w for w in app.checkbox if w.label == "Open existing content tools").check().run()
+        assert not app.exception and not app.error
+        assert "Facebook Organic" in [title.value for title in app.title]
         assert "Page analytics" in [tab.label for tab in app.tabs]
-        next(widget for widget in app.radio if widget.label == "Organic channel").set_value("Shopify Blog").run()
+        next(widget for widget in app.radio if widget.label == "Content tools platform").set_value("Shopify Blog").run()
         assert not app.exception and not app.error
         assert "UTM Link Builder" in [tab.label for tab in app.tabs]
         app.sidebar.radio[0].set_value("Reports & AI Insights").run()
