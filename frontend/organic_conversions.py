@@ -14,23 +14,44 @@ def outcomes(data, platform, external_id=None):
             ("ga4_channels", "channel_ga4", "GA4", GA, "property_id"),
             ("shopify_orders", "orders", "Shopify", SHOP, "shop")):
         coverage = [r for r in data.get("coverage", []) if r["source"] == source]
+        run = next((r for r in data.get("latest_runs", []) if r["source"] == source), {})
+        window = coverage[0] if len(coverage) == 1 else {}
+        first, last = window.get("start_day"), window.get("end_day")
+        result[label + " import coverage"] = f"{first} to {last}" if first and last else None
+        result[label + " time zone"] = window.get("timezone")
+        result[label + " last successful import"] = window.get("collected_at")
+        result[label + " latest sync"] = " · ".join(str(v) for v in (
+            run.get("status"), run.get("finished_at"), run.get("message")) if v) or None
         rows = [r for r in data.get(key, []) if r.get("channel") == channel and r.get("content_id")
                 and (external_id is None or str(r["content_id"]) == str(external_id))]
         scopes = {(r.get(account), r.get("currency"), r.get("timezone")) for r in rows}
-        if data.get("error") or not coverage:
-            state = "Unavailable"
-        elif len(coverage) != 1 or len(scopes) > 1:
+        if data.get("error"):
+            state = "Report request failed"
+        elif not coverage:
+            state = {"failed": "Import failed", "skipped": "Import skipped"}.get(run.get("status"), "Not imported")
+        elif len(coverage) != 1 or len(scopes) > 1 or any(
+                window.get(k) and window[k] != r.get(field)
+                for r in rows for k, field in (("account", account), ("currency", "currency"), ("timezone", "timezone"))):
             state = "Multiple reporting scopes"
-        elif not coverage[0].get("complete"):
+        elif not window.get("complete"):
             state = "Outside import coverage"
         elif not rows:
             state = "No matched tags"
         else:
-            state = "Stale import" if coverage[0].get("stale") else "Matched"
+            state = "Stale import" if window.get("stale") else "Matched"
         if state not in ("Matched", "Stale import"):
             rows = []
         result[label + " attribution"] = state
-        result[label + " currency"] = rows[0].get("currency") if rows else None
+        result[label + " attribution detail"] = {
+            "Report request failed": "Retry the website report. Check the API connection.",
+            "Not imported": "No successful coverage recorded. Run the configured content worker.",
+            "Outside import coverage": "Full period unavailable. Refresh missing dates on the configured content worker.",
+            "No matched tags": ("No verified unique manual session tag in the imported period." if label == "GA4"
+                                else "No eligible order with a verified unique last-visit tag in the imported period."),
+            "Stale import": "Last import is over 48 hours old. Refresh the source.",
+            "Multiple reporting scopes": "Check the source account, time zone and currency.",
+        }.get(state)
+        result[label + " currency"] = rows[0].get("currency") if rows else window.get("currency")
         for title, field in metrics.items():
             values = [r.get(field) for r in rows]
             result[title] = sum(map(float, values)) if values and None not in values else None
@@ -55,7 +76,7 @@ def attach(row, data, item=False):
             row["Website sessions"] = result["Tagged sessions"]
             row["Conversions"] = result["GA4 purchases"]
             row["Conversion source"] = "GA4 manual tags"
-    elif row.get("Conversions") is not None:
+    elif platform == "Facebook" and (row.get("Conversions") is not None or row.get("Website sessions") is not None):
         row["Conversion source"] = "GA4 unique landing tag"
     if row.get("Data status") == "Unavailable" and any(result[k] is not None for k in (*GA, *SHOP)):
         row["Data status"] = "Partial"

@@ -1,8 +1,7 @@
 """Owned Instagram professional media via Facebook Login; read-only Graph requests."""
-import math
 import re
 
-from backend.connectors.content import ContentError, facebook_reader
+from backend.connectors.content import ContentError, count_value, facebook_reader, insight_value
 
 METRICS = ("views", "reach", "likes", "comments", "saved", "shares", "total_interactions")
 REEL_METRICS = ("ig_reels_avg_watch_time", "ig_reels_video_view_total_time")
@@ -56,17 +55,27 @@ def media(client, identifier, token, version):
 
 
 def insights(client, identifier, token, version, kind):
-    states, result = {}, {}
-    read = facebook_reader(client, token, states)
+    states, result, diagnostics = {}, {}, {}
+    if kind not in {"photo", "video", "carousel", "reel"}:
+        return {"availability": {key: "Unsupported content type" for key in METRICS},
+                "period": "lifetime", "source": "Instagram Graph API"}
+    read = facebook_reader(client, token, states, diagnostics)
+    # /{account}/media yields the parent ID for a carousel. Album children
+    # have no insights. Feed/reel metrics here require no distribution breakdown.
     for metric in (*METRICS, *(REEL_METRICS if kind == "reel" else ())):
         body = read(f"https://graph.facebook.com/{version}/{identifier}/insights",
                     {"metric": metric, "period": "lifetime"}, metric)
         for entry in body.get("data", []):
-            if entry.get("name") != metric or entry.get("period") not in (None, "lifetime"):
+            if not isinstance(entry, dict) or entry.get("name") != metric or entry.get("period") not in (None, "lifetime"):
+                if metric not in result:
+                    states[metric] = "Unexpected metric or period"
                 continue
-            values = entry.get("values") or []
-            value = (entry.get("total_value") or {}).get("value", values[-1].get("value") if values else None)
-            if type(value) in (int, float) and math.isfinite(value) and value >= 0:
+            value = insight_value(entry)
+            if count_value(value):
                 result[metric] = value
                 states[metric] = "Reported"
-    return {**result, "availability": states, "period": "lifetime", "source": "Instagram Graph API"}
+                break
+            if value is not None:
+                states[metric] = "Invalid metric value"
+    return {**result, "availability": states, "diagnostics": diagnostics,
+            "period": "lifetime", "source": "Instagram Graph API"}

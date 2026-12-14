@@ -1,5 +1,5 @@
 """Organic reporting using existing content and Facebook Page endpoints."""
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import plotly.graph_objects as go
@@ -10,6 +10,26 @@ from frontend.client import APIError, call
 from frontend.meta_daily_charts import COLORS
 from frontend.organic_data import PLATFORMS, comparable, content_rows, days, engagement_rate, lifetime_observations, metrics, publication_items, published, scoped_items, total
 from frontend.views import table
+
+
+def measured_rows(items, details, start, end, errors, mode, commerce, sources, latest=False):
+    """The same selection and observation feed the grid and its download."""
+    from frontend.organic_conversions import attach
+    rows = content_rows(items, details, start, end, errors, mode, sources=sources, latest=latest)
+    generated = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for row in rows:
+        attach(row, commerce, item=True)
+        row["Export generated (UTC)"] = generated
+    return rows
+
+
+def ordered_rows(rows, metric=None):
+    first = (["Item", metric, "Group median", "Next test"] if metric else
+             ["Content", "Platform", "Views / Impressions", "Visibility definition", "Organic views",
+              "Unique media viewers", "Reach", "Likes / Reactions", "Comments", "Shares", "Saves",
+              "Post clicks", "Link clicks", "Website sessions", "GA4 purchases", "Shopify orders", "Shopify revenue"])
+    first += ["Content type", "Publication date (UTC)", "Data status", "Observed at (UTC)", "Metric notes"]
+    return [{**{k: r.get(k) for k in first}, **r} for r in rows]
 
 
 def figure(values, label, start, end):
@@ -33,7 +53,7 @@ def show(base, analysis=False, org_id=None):
     from frontend.performance import enrich, review, cohort
     st.title("Content performance" if analysis else "Organic Marketing")
     if analysis:
-        st.info("Post and Reel observations can include paid delivery. Website results use the selected dates.")
+        st.info("Facebook totals may include paid delivery. Instagram media views are organic. Website results use the selected dates.")
     platform = st.radio("Content platform" if analysis else "Organic platform", ["All Organic", *PLATFORMS],
                         format_func=lambda v: "All platforms" if analysis and v == "All Organic" else v,
                         horizontal=True, key=f"organic-platform:{base}")
@@ -73,14 +93,22 @@ def show(base, analysis=False, org_id=None):
     with st.spinner("Loading organic performance…"):
         for item in items:
             merged = {}
-            try:
-                for first, last in ((prior_start, prior_end), (start, end)):
+            for first, last in ((prior_start, prior_end), (start, end)):
+                try:
                     response = call(f"{route}/items/{item['id']}", params={"start": str(first), "end": str(last)})
-                    for key, value in response.items():
-                        merged[key] = merged.get(key, []) + value if isinstance(value, list) else value
+                except APIError as exc:
+                    if first == start:
+                        errors[item["id"]] = str(exc)
+                    else:
+                        errors[f"Comparison for {item['title']}"] = str(exc)
+                    continue
+                for key, value in response.items():
+                    if key in {"daily", "tagged_landing", "snapshots"}:
+                        merged[key] = merged.get(key, []) + value
+                    elif first == start:
+                        merged[key] = value
+            if item["id"] not in errors:
                 details[item["id"]] = merged
-            except APIError as exc:
-                errors[item["id"]] = str(exc)
         if platform in ("All Organic", "Facebook"):
             try:
                 for first, last in ((prior_start, prior_end), (start, end)):
@@ -122,8 +150,9 @@ def show(base, analysis=False, org_id=None):
                     if not subset:
                         row["Content published"] = None
                 row.update({"Views / Impressions": organic.get("Views"), "Reach": organic.get("Accounts reached"),
-                            "Engagements": organic.get("Interactions"), "Engagement definition": "Organic interactions",
-                            "Visibility definition": "Organic views"})
+                            "Engagements": organic.get("Interactions"),
+                            "Engagement definition": "Account organic interactions" if organic.get("Interactions") is not None else "No separate account organic interactions",
+                            "Visibility definition": "Account organic views" if organic.get("Views") is not None else "No separate account organic views"})
                 if any(v is not None for v in organic.values()):
                     row["Data status"] = "Partial"
             attach(row, commerce)
@@ -155,7 +184,8 @@ def show(base, analysis=False, org_id=None):
         st.caption("GA4 counts purchases from tagged sessions. Shopify credits eligible orders to the last tagged visit. These can describe the same purchase. A blank means there is no verified figure.")
         platform_rows = [{**{k: r.get(k) for k in ("Platform", "Content published", "GA4 purchases", "Shopify orders", "Shopify revenue", "GA4 attribution", "Shopify attribution")}, **r} for r in platform_rows]
         table(platform_rows, download_name=f"organic-platforms-{platform}-{start}-{end}.csv")
-        st.caption("Reported dates only. Facebook uses organic 3-second video views and uniquely tagged traffic. Instagram needs a separate organic figure and a range of up to 30 days.")
+        st.caption("Facebook shows organic Page video views of at least 3 seconds. Instagram account metrics "
+                   "require a separate organic figure and up to 30 days. See individual posts below for lifetime figures.")
     st.subheader("Content by publication date")
     publication = st.radio("Content publication", ("Published during selected dates", "All publication dates"),
                            index=0, horizontal=True, key=f"organic-publication:{base}")
@@ -171,11 +201,16 @@ def show(base, analysis=False, org_id=None):
     values = {k: v for k, v in values.items() if "all traffic" not in k and "all article" not in k and "Page-wide" not in k}
     mode = st.radio("Content performance basis", ("Lifetime Performance", "Selected Period Performance"),
                     index=0, horizontal=True, key=f"organic-basis:{base}")
+    latest = False
+    if mode == "Lifetime Performance" and platform not in ("Shopify Blog", "Reddit"):
+        cutoff = st.radio("Lifetime observation", ("Through selected end date", "Latest available"),
+                          horizontal=True, key=f"organic-cutoff:{base}",
+                          help="Use the last observation through the end date to reproduce a historical report. "
+                               "Latest available can include later activity and corrections.")
+        latest = cutoff == "Latest available"
+
     def measured(subset):
-        result = content_rows(subset, details, start, end, errors, mode if analysis else "Selected Period Performance")
-        for row in result:
-            attach(row, commerce, item=True)
-        return result
+        return measured_rows(subset, details, start, end, errors, mode, commerce, catalog["sources"], latest)
 
     rows = measured(selected_items)
     prefix = "content-review" if analysis else "organic-content"
@@ -192,25 +227,23 @@ def show(base, analysis=False, org_id=None):
         ranked = review([enrich(r, end) for r in peers], metric, cohort, test)
         rows = [r for r in ranked if selected is None or r["Content ID"] == selected]
         st.caption("Medians require three measured items of the same platform, format, basis and age in days (0–2, 3–6, 7–29, 30+). Suggestions are hypotheses. Compare similar video lengths.")
-    else:
-        st.caption("Website outcomes use selected dates. For lifetime post and Reel results that may include promotion, open Reports & AI Insights → Content performance.")
-        for r in rows:
-            if r["Platform"] in ("Facebook", "Instagram"):
-                r["Visibility definition"] = "Organic split unavailable"
-                if mode == "Lifetime Performance":
-                    r["Performance basis"] = mode
-                if r["Data status"] != "Error":
-                    r["Data status"] = "Partial" if any(r.get(k) is not None for k in ("Website sessions", "Conversions", "Shopify orders")) else "Unavailable"
+    if mode == "Lifetime Performance" and platform not in ("Shopify Blog", "Reddit"):
+        st.caption(("Social metrics show the latest observation per post, including later refreshes. " if latest else
+                    f"Social metrics show the last observation per post through {end}. ") +
+                   "Facebook views and interactions may include paid delivery. Organic views are a subset. "
+                   "Instagram media views are organic. See Metric notes for missing figures.")
+    elif platform not in ("Shopify Blog", "Reddit"):
+        st.caption("Per-post social activity for these dates is unavailable. Choose Lifetime Performance to see observations.")
+    st.caption("Website results use the selected dates in each source’s time zone. GA4 purchases and Shopify orders "
+               "use different attribution rules and may overlap. No matched tags means attribution could not be established.")
     if platform == "Instagram" and not rows:
         st.info("No original posts or Reels match these filters. Reposts are tracked separately.")
     if org_id and not analysis:
-        st.button("Review post and Reel performance across all distribution", on_click=st.session_state.update,
+        st.button("Compare post and Reel performance", on_click=st.session_state.update,
                   args=({f"nav:{org_id}": "Reports & AI Insights", f"report:{org_id}": "Content performance"},))
-    if rows:
-        first = ["Item", metric, "Group median", "Next test"] if analysis else ["Content", "Website sessions", "Conversions", "Shopify orders", "Shopify revenue"]
-        first += ["Platform", "Content type", "Publication date (UTC)", "Data status"]
-        rows = [{**{k: r.get(k) for k in first}, **r} for r in rows]
-    table(rows, download_name=f"{prefix}-{platform}-{selected or 'all'}-{mode.replace(' ', '-')}-{publication.replace(' ', '-')}-{start}-{end}.csv")
+    rows = ordered_rows(rows, metric if analysis else None)
+    suffix = "-latest" if latest else ""
+    table(rows, download_name=f"{prefix}-{platform}-{selected or 'all'}-{mode.replace(' ', '-')}-{publication.replace(' ', '-')}-{start}-{end}{suffix}.csv")
     if rows and not analysis and platform != "Reddit":
         with st.expander("Create tracking links for these items"):
             st.caption("Use each link only for its named item. Choose a product or collection page, then copy the URL to the post or a dedicated profile link. Existing UTM tags are replaced. These links track future clicks.")
@@ -228,12 +261,11 @@ def show(base, analysis=False, org_id=None):
             current = {**data, "daily": [r for r in data.get("daily", []) if str(start) <= str(r["day"]) <= str(end)],
                        "snapshots": [r for r in data.get("snapshots", []) if str(start) <= str(r["observed_day"]) <= str(end)]}
             if mode == "Lifetime Performance" and lookup[selected]["source"] == "facebook":
-                current["snapshots"] = lifetime_observations(data, end)
-                current["lifetime_as_of"] = str(end)
+                current["snapshots"] = lifetime_observations(data, end, latest)
+                current["lifetime_as_of"] = rows[0].get("Observed at (UTC)") if rows else None
             if lookup[selected]["source"] == "instagram":
-                table(content_rows([lookup[selected]], details, start, end, errors, mode),
-                      download_name=f"instagram-detail-{selected}-{mode}-{end}.csv")
-                observed = max(lifetime_observations(data, end), key=lambda r: str(r["observed_at"]), default={})
+                table(measured([lookup[selected]]), download_name=f"instagram-detail-{selected}-{mode}-{end}{suffix}.csv")
+                observed = max(lifetime_observations(data, end, latest), key=lambda r: str(r["observed_at"]), default={})
                 table([{"Metric": k, "Availability": v} for k, v in observed.get("metrics", {}).get("availability", {}).items()],
                       download_name=f"instagram-availability-{selected}-{end}.csv")
             else:
@@ -262,7 +294,7 @@ def show(base, analysis=False, org_id=None):
                     **{label: series.get(day) for label, series in chart_metrics}} for day in days(prior_start, end)]
                   if chart_metrics else [], download_name=f"organic-daily-{platform}-{selected or 'all'}-{start}-{end}.csv")
     with st.expander("Source status and measurement availability"):
-        relevant_sources = set()
+        relevant_sources = {"ga4_channels", "shopify_orders"} if platform != "Reddit" else set()
         if platform in ("All Organic", "Facebook"):
             relevant_sources.update({"facebook", "facebook_insights", "facebook_page_insights", "ga4_traffic"})
         if platform in ("All Organic", "Shopify Blog"):

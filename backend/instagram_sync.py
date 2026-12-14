@@ -29,12 +29,16 @@ def sync(client, org, page, identifier, token, version, fallback=None):
     except (ContentError, httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         repo.sync_status(org, "instagram", "failed", message=str(exc) if isinstance(exc, ContentError) else "Instagram discovery failed.")
         return True
-    count, incomplete = 0, False
+    count, incomplete, first_issue = 0, False, None
     for item in stored:
         metrics = instagram.insights(client, item["external_id"], token, version, item["data"].get("content_type"))
         states = metrics["availability"]
         reported = any(s == "Reported" for s in states.values())
         incomplete |= any(s != "Reported" for s in states.values())
+        for key, state in states.items():
+            if state != "Reported":
+                reason = metrics.get("diagnostics", {}).get(key, state)
+                first_issue = first_issue or f"{key} — {reason}. Check Instagram Insights access or retry after processing."
         # Preserve last successful data when the entire request is denied or fails.
         if reported:
             with database() as cur:
@@ -43,5 +47,5 @@ def sync(client, org, page, identifier, token, version, fallback=None):
         if set(states.values()) & {"Authentication failed", "Rate limited"}:
             break
     repo.sync_status(org, "instagram_insights", "partial" if incomplete and count else "failed" if incomplete else "succeeded",
-                     count, "Some insights unavailable; check metric availability and Instagram permissions." if incomplete else None)
+                     count, first_issue)
     return incomplete

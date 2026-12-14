@@ -1,4 +1,5 @@
 import json
+import math
 import re
 from datetime import date, datetime, timezone
 from html.parser import HTMLParser
@@ -413,59 +414,125 @@ def facebook_posts(client, page, token, version):
         params["after"] = paging["cursors"]["after"]
 
 
-def facebook_reader(client, token, states):
+def facebook_reader(client, token, states, diagnostics=None):
     headers = {"Authorization": f"Bearer {token}"}
     halted = None
+
+    def issue(key, state, status=None, code=None):
+        states[key] = state
+        if diagnostics is not None:
+            # Graph messages may echo tokens, URLs and account details. Only
+            # persist numeric codes and remediation from a trusted vocabulary.
+            action = {"Authentication failed": "Renew the configured Meta token",
+                      "Permission unavailable": "Check account access and read permissions",
+                      "Rate limited": "Retry after the rate limit resets",
+                      "Unsupported metric": "Check metric availability for this API version",
+                      "Unsupported or inaccessible for this content": "Check object access and media type",
+                      "API request failure": "Retry the request and check the API connection"}.get(state)
+            parts = [state, f"HTTP {status}" if status else None,
+                     f"Graph {code}" if type(code) is int else None, action]
+            diagnostics[key] = " · ".join(p for p in parts if p)
+        return {}
 
     def read(url, params, key):
         nonlocal halted
         if halted:
-            states[key] = halted
+            states[key] = states[halted]
+            if diagnostics is not None:
+                diagnostics[key] = diagnostics[halted]
             return {}
         try:
             response = client.get(url, headers=headers, params=params)
+        except httpx.TimeoutException:
+            result = issue(key, "API request failure")
+            if diagnostics is not None:
+                diagnostics[key] = "Meta request timed out. Retry the request."
+            return result
         except httpx.HTTPError:
-            states[key] = "API request failure"
-            return {}
+            return issue(key, "API request failure")
         try:
             body = response.json()
         except ValueError:
-            body = {}
-        if not isinstance(body, dict):
-            body = {}
+            body = None
+        if not isinstance(body, dict) or (body.get("error") and not isinstance(body["error"], dict)):
+            if response.is_success:
+                return issue(key, "API request failure", response.status_code)
+            body = {}  # HTTP 401/429 still halt collection without a JSON body.
         if not response.is_success or body.get("error"):
-            code = body.get("error", {}).get("code")
+            code = (body.get("error") or {}).get("code")
             if response.status_code == 401 or code == 190:
                 states[key] = "Authentication failed"
-                halted = states[key]
+                halted = key
             elif response.status_code == 429 or code in (4, 17, 32, 613, 80001):
                 states[key] = "Rate limited"
-                halted = states[key]
+                halted = key
             elif response.status_code == 403 or code in (10, 200):
                 states[key] = "Permission unavailable"
             elif code == 100:
-                text = str(body.get("error", {}).get("message", "")).lower()
+                text = str((body.get("error") or {}).get("message", "")).lower()
                 states[key] = "Unsupported metric" if "metric" in text else "Unsupported or inaccessible for this content"
             else:
                 states[key] = "API request failure"
-            return {}
+            return issue(key, states[key], response.status_code, code)
+        if "metric" in params and not isinstance(body.get("data"), list):
+            return issue(key, "API request failure", response.status_code)
         states[key] = "No data returned"
         return body
     return read
 
 
-def facebook_metrics(client, post, token, version, *, availability=None, video_id=None, content_type=None):
+def insight_value(entry):
+    total = entry.get("total_value")
+    if isinstance(total, dict) and total.get("value") is not None:
+        return total["value"]
+    values = entry.get("values")
+    if isinstance(values, list) and values and isinstance(values[-1], dict):
+        return values[-1].get("value")
+
+
+def count_value(value):
+    return type(value) in (int, float) and math.isfinite(value) and value >= 0
+
+
+def organic_media_views(entry):
+    """Accept only an explicit non-ad bucket from the is_from_ads request."""
+    buckets = []
+    value = insight_value(entry)
+    if isinstance(value, dict):
+        distribution = value.get("is_from_ads", value)
+        if isinstance(distribution, dict):
+            buckets.extend(distribution.items())
+    total = entry.get("total_value") or {}
+    groups = total.get("breakdowns") if isinstance(total, dict) else None
+    for group in groups if isinstance(groups, list) else []:
+        if not isinstance(group, dict) or group.get("dimension_keys") != ["is_from_ads"]:
+            continue
+        results = group.get("results")
+        for result in results if isinstance(results, list) else []:
+            dims = result.get("dimension_values") if isinstance(result, dict) else None
+            if isinstance(dims, list) and len(dims) == 1:
+                buckets.append((dims[0], result.get("value")))
+    non_ad = {v for k, v in buckets if str(k).lower() in {"false", "0", "organic", "non_paid", "non_ads"}
+              and count_value(v)}
+    if len(non_ad) == 1:
+        return non_ad.pop()
+
+
+def facebook_metrics(client, post, token, version, *, availability=None, video_id=None, content_type=None,
+                     diagnostics=None):
     endpoint = f"https://graph.facebook.com/{version}/{post}"
     states = availability if availability is not None else {}
     results = {}
-    read = facebook_reader(client, token, states)
+    read = facebook_reader(client, token, states, diagnostics)
 
     for field in ("reactions", "comments", "shares"):
         expression = field if field == "shares" else f"{field}.limit(0).summary(true)"
         data = read(endpoint, {"fields": expression}, field).get(field)
-        if data is not None:
-            count = data.get("count") if field == "shares" else data.get("summary", {}).get("total_count")
-            if isinstance(count, int):
+        if isinstance(data, dict):
+            summary = data.get("summary")
+            count = data.get("count") if field == "shares" else (
+                summary.get("total_count") if isinstance(summary, dict) else None)
+            if type(count) is int and count >= 0:
                 results[field] = count
                 states[field] = "Reported"
     requests = [(f"{endpoint}/insights", metric) for metric in META_METRICS]
@@ -477,17 +544,42 @@ def facebook_metrics(client, post, token, version, *, availability=None, video_i
         if url.endswith("/insights") or content_type == "reel":
             params["period"] = "lifetime"
         for entry in read(url, params, metric).get("data", []):
-            values = entry.get("values", [])
-            value = entry.get("total_value", {}).get("value", values[-1].get("value") if values else None)
-            if value is not None:
+            if not isinstance(entry, dict) or entry.get("name", metric) != metric or entry.get("period") not in (None, "lifetime"):
+                states[metric] = "Unexpected metric or period"
+                continue
+            value = insight_value(entry)
+            if value == {}:
+                continue
+            if count_value(value) or (isinstance(value, dict) and metric in {
+                    "post_media_view", "post_clicks_by_type", "post_video_likes_by_reaction_type", "total_video_retention_graph"}):
                 results[metric] = value
                 states[metric] = "Reported"
+                break
+            elif value is not None:
+                states[metric] = "Invalid metric value"
     if "reactions" not in results and states.get("reactions") != "Authentication failed":
         metric = "post_reactions_by_type_total"
         for entry in read(f"{endpoint}/insights", {"metric": metric, "period": "lifetime"}, metric).get("data", []):
-            values = entry.get("values", [])
-            counts = entry.get("total_value", {}).get("value", values[-1].get("value") if values else None)
+            if not isinstance(entry, dict) or entry.get("name", metric) != metric or entry.get("period") not in (None, "lifetime"):
+                continue
+            counts = insight_value(entry)
             if isinstance(counts, dict) and counts and all(type(value) is int and value >= 0 for value in counts.values()):
                 results["reactions"] = sum(counts.values())
+                states[metric] = "Reported"
                 states["reactions"] = "Reported via reactions by type"
+    # Keep the unbroken total even if the optional breakdown fails. Unique
+    # viewers and post clicks do not support this breakdown.
+    split = "post_media_view_organic"
+    body = read(f"{endpoint}/insights", {"metric": "post_media_view", "period": "lifetime",
+                                         "breakdown": "is_from_ads"}, split)
+    for entry in body.get("data", []):
+        if not isinstance(entry, dict) or entry.get("name", "post_media_view") != "post_media_view" or entry.get("period") not in (None, "lifetime"):
+            continue
+        organic = organic_media_views(entry)
+        if organic is not None:
+            results[split] = organic
+            states[split] = "Reported"
+            break
+        else:
+            states[split] = "No explicit non-ad bucket returned"
     return results

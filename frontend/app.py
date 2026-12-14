@@ -78,6 +78,8 @@ def app():
             if st.button("Sync Instagram posts and Reels"):
                 result = call(base + "/content/sync", method="POST", params={"source": "instagram"}, timeout=3600)
                 st.write(result.get("status"))
+                if result.get("message"):
+                    st.warning(result["message"])
                 st.session_state.pop("instagram-account-v2:" + base + "/content", None)
             from datetime import date
             reposts(base + "/content", date.min, date.max)

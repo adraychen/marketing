@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
 from urllib.parse import parse_qs, urlsplit
 
 from psycopg2.extras import Json, execute_values
@@ -91,12 +93,29 @@ def write_daily(cur, org, item_id, source_account, reports, start, end, rows):
                row["currency"], Json(row["metrics"])) for row in rows])
 
 
+_manual_runs = ContextVar("manual_content_runs", default=None)
+
+
+@contextmanager
+def collect_sync_results():
+    """Report only the records committed by this request, even for concurrent admins."""
+    results = {}
+    token = _manual_runs.set(results)
+    try:
+        yield results
+    finally:
+        _manual_runs.reset(token)
+
+
 def sync_status(org, source, status, records=0, message=None):
     with database() as cur:
         cur.execute("""
             insert into marketing_content_sync_runs (organization_id,source,status,records,message)
             values (%s,%s,%s,%s,%s)
         """, (org, source, status, records, message))
+    results = _manual_runs.get()
+    if results is not None:
+        results[source] = {"status": status, "message": message, "records": records}
 
 
 def write_snapshot(cur, org, item_id, day, version, metrics):
@@ -119,7 +138,7 @@ def catalog(org):
         cur.execute("select slug,name from marketing_content_campaigns where organization_id=%s order by name", (org,))
         campaigns = cur.fetchall()
         cur.execute("""
-            select i.id,i.title,i.source,i.source_account,i.url,i.published_at,i.active,
+            select i.id,i.title,i.source,i.source_account,i.external_id,i.url,i.published_at,i.active,
                 coalesce(array_agg(c.campaign_slug) filter (where c.campaign_slug is not null), '{}') as campaigns
             from marketing_content_items i left join marketing_content_campaign_items c
                 on (i.organization_id,i.id)=(c.organization_id,c.item_id)
@@ -192,13 +211,15 @@ def details(org, item_id, start, end):
             and observed_day between %s and %s order by observed_day,observed_at
         """, (org, item_id, start, end))
         snapshots = cur.fetchall()
-        # Lifetime reporting needs the latest observation even when the range has no sync.
+        # Keep the historical cutoff for as-of reports. A publication cohort also
+        # needs the current observation, including the first sync after publication.
         cur.execute("""
-            select observed_day,observed_at,api_version,metrics
+            select distinct on (observed_day <= %s) observed_day,observed_at,api_version,metrics
             from marketing_content_metric_snapshots where organization_id=%s and item_id=%s
-            and observed_day<=%s order by observed_at desc limit 1
-        """, (org, item_id, end))
-        lifetime_snapshots = cur.fetchall()
+            order by (observed_day <= %s),observed_at desc
+        """, (end, org, item_id, end))
+        latest = cur.fetchall()
+        lifetime_snapshots = [r for r in latest if r["observed_day"] <= end]
         cur.execute("""
             select l.url,l.utm,i.title as article,p.title as post from marketing_content_links l
             join marketing_content_items i on (i.organization_id,i.id)=(l.organization_id,l.article_id)
@@ -231,6 +252,7 @@ def details(org, item_id, start, end):
                          "seo_title", "meta_description", "canonical_url", "social_title", "social_description",
                          "seo_status", "seo_checked_at", "indexing", "content_type", "media_reference", "video_id")
         return {"daily": daily, "snapshots": snapshots, "lifetime_snapshots": lifetime_snapshots,
+                "latest_lifetime": max(latest, key=lambda r: r["observed_at"], default=None),
                 "links": links, "tagged_landing": tagged_landing,
                 "metadata": {"external_id": item["external_id"],
                              **{field: data[field] for field in review_fields if field in data}}}

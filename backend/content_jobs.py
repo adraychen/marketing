@@ -182,10 +182,11 @@ def post_insights(client, org, page, token, version):
     restricted_fields = set()
     for post in posts:
         try:
-            availability = {}
+            availability, diagnostics = {}, {}
             kind, permalink_id = facebook_video_reference(post["url"])
             metrics = facebook_metrics(client, post["external_id"], token, version,
-                                       availability=availability, video_id=post["data"].get("video_id") or permalink_id,
+                                       availability=availability, diagnostics=diagnostics,
+                                       video_id=post["data"].get("video_id") or permalink_id,
                                        content_type=kind or post["data"].get("content_type"))
             optional_restrictions = {
                 key for key in ("reactions", "comments")
@@ -196,12 +197,16 @@ def post_insights(client, org, page, token, version):
                 state for key, state in availability.items()
                 if key not in metrics and key not in optional_restrictions
             }
-            if errors:
+            if errors or not metrics:
                 failures += 1
-                first_error = first_error or ", ".join(sorted(errors))
-            with database() as cur:
-                repo.write_snapshot(cur, org, post["id"], today, version, {**metrics, "availability": availability})
-            records += bool(metrics)
+                first_error = first_error or next((diagnostics.get(k, v) for k, v in availability.items()
+                                                   if v in errors), "No post metrics returned. Check post access or retry.")
+            # A failed import must not become the latest lifetime measurement.
+            if metrics:
+                with database() as cur:
+                    repo.write_snapshot(cur, org, post["id"], today, version,
+                                        {**metrics, "availability": availability, "diagnostics": diagnostics})
+                records += 1
             if "Rate limited" in errors or "Authentication failed" in errors:
                 break
         except SOURCE_ERRORS as exc:
@@ -301,12 +306,13 @@ def diagnose(client, org, shop, page, token, version):
         print("Facebook Page metric availability:", {row[0]: row[-1] for row in rows if row[2] == "status"})
         for post in posts:
             kind, permalink_id = facebook_video_reference(post["url"])
-            availability = {}
+            availability, diagnostics = {}, {}
             metrics = facebook_metrics(client, post["external_id"], token, version, availability=availability,
+                                       diagnostics=diagnostics,
                                        video_id=post["data"].get("video_id") or permalink_id,
                                        content_type=kind or post["data"].get("content_type"))
             print(f"Facebook {post['external_id']} ({kind or post['data'].get('content_type', 'unknown')}): "
-                  f"returned {', '.join(sorted(metrics)) or 'no metrics'}; availability {availability}")
+                  f"returned {', '.join(sorted(metrics)) or 'no metrics'}; availability {availability}; issues {diagnostics}")
     else:
         print("Facebook: Page ID or token not configured.")
     if environment("META_ADS_ORGANIZATION_ID") == org:
@@ -327,6 +333,8 @@ def diagnose(client, org, shop, page, token, version):
 def commerce_sync(client, org, shop, token, client_id, client_secret, days):
     failed = False
     if not environment("COMMERCE_SYNC_ENABLED").lower() in {"1", "true", "yes"}:
+        for source in ("shopify_orders", "ga4_store"):
+            finish(org, source, "skipped", message="COMMERCE_SYNC_ENABLED is off on this service. Check worker settings.")
         return False
     for source in ("shopify_orders", "ga4_store"):
         try:
@@ -470,6 +478,8 @@ def main(argv=None, platforms=None):
                 finish(org, "ga4_channels", "succeeded", count)
             except SOURCE_ERRORS as exc:
                 failed |= finish(org, "ga4_channels", "failed", message=message(exc))
+        elif "shopify" in selected:
+            finish(org, "ga4_channels", "skipped", message="Set CONTENT_GA4_PROPERTY_ID on this service.")
         if "shopify" in selected:
             article_indexing(client, org, environment("CONTENT_GSC_SITE"), shop)
             failed |= report_items(client, org, "search_console", environment("CONTENT_GSC_SITE"), shop, days, args.backfill)

@@ -5,8 +5,7 @@ from backend.connectors import instagram
 from backend.connectors.content import ContentError, facebook_reader
 
 PERIOD = {"views": "Views", "reach": "Accounts reached", "total_interactions": "Interactions",
-          "profile_views": "Profile visits", "profile_links_taps": "Profile link taps",
-          "website_clicks": "Website clicks"}
+          "profile_links_taps": "Profile link taps"}
 
 
 def attribution(total):
@@ -74,4 +73,9 @@ def report(client, page, identifier, token, version, start, end):
         rows[-1]["Attribution"] = ("Unavailable" if rows[-1]["Value"] is None else
                                   "Paid covers total" if value and split["Paid"] == value else
                                   "See breakdown" if split["Media breakdown"] else "Unattributed")
+    # Keep the prior labels without requesting unsupported account metrics.
+    for key, label in (("profile_views", "Profile visits"), ("website_clicks", "Website clicks")):
+        states[key] = "Unsupported account metric"
+        add(key, label, None)
+        rows[-1].update(attribution({}), Attribution="Unavailable")
     return rows

@@ -1,5 +1,6 @@
 from collections import defaultdict
 from datetime import date, datetime
+from math import isfinite
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from backend.connectors.content import META_REEL_METRICS, facebook_video_reference
@@ -7,7 +8,7 @@ from backend.metrics import ratio
 
 VIDEO_FIELDS = ("total_video_views", "total_video_view_total_time", "total_video_avg_time_watched",
                 "total_video_retention_graph", "total_video_60s_excludes_shorter_views")
-POST_FIELDS = ("post_media_view", "post_total_media_view_unique", "post_clicks",
+POST_FIELDS = ("post_media_view", "post_media_view_organic", "post_total_media_view_unique", "post_clicks",
                "reactions", "comments", "shares", "link_clicks")
 CUMULATIVE_FIELDS = ("post_media_view", "post_clicks", "total_video_views", "total_video_view_total_time")
 
@@ -98,6 +99,18 @@ def facebook_latest(snapshots, kind):
     if kind == "reel":
         fields = (*fields, *META_REEL_METRICS)
     values = {key: metrics.get(key) for key in fields}
+    # Older responses can contain a breakdown object in place of a count.
+    # A distribution bucket must never be treated as the total.
+    if isinstance(values["post_media_view"], dict):
+        split = values["post_media_view"]
+        if values["post_media_view_organic"] is None:
+            values["post_media_view_organic"] = split.get("organic")
+        values["post_media_view"] = split.get("total")
+    for field, value in values.items():
+        if field not in {"total_video_retention_graph", "post_video_likes_by_reaction_type"} and value is not None:
+            if type(value) not in (int, float) or not isfinite(value) or value < 0:
+                values[field] = None
+                states = {**states, field: "Invalid metric value"}
     if kind == "reel" and values["reactions"] is None:
         counts = metrics.get("post_video_likes_by_reaction_type")
         if isinstance(counts, dict) and counts and all(type(v) is int and v >= 0 for v in counts.values()):
@@ -105,7 +118,7 @@ def facebook_latest(snapshots, kind):
             states = {**states, "reactions": "Reported via Reel reactions by type"}
     clicks = metrics.get("post_clicks_by_type")
     categories = {label.strip().casefold().replace("_", " "): value for label, value in clicks.items()
-                  if type(value) in (int, float)} if isinstance(clicks, dict) else {}
+                  if type(value) in (int, float) and isfinite(value) and value >= 0} if isinstance(clicks, dict) else {}
     for metric, label in (("link_clicks", "link click"), ("outbound_clicks", "outbound click")):
         values[metric] = categories.get(label + "s", categories.get(label))
     engagement = [values[key] for key in ("reactions", "comments", "shares")]
@@ -126,7 +139,7 @@ def facebook_latest(snapshots, kind):
     if latest is None:
         availability = {key: "No snapshot in selected range" for key in fields}
     return {"observed_at": latest["observed_at"] if latest else None,
-            "api_version": latest["api_version"] if latest else None, "period": "lifetime",
+            "api_version": latest.get("api_version") if latest else None, "period": "lifetime",
             **values, "interactions_per_media_view": engagement_rate, "availability": availability}
 
 

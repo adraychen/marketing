@@ -579,10 +579,25 @@ def sync_content_selected(org: str, source: str, membership=Depends(member)):
         raise HTTPException(403, "CONTENT_ORGANIZATION_ID on the API service does not match this organization. "
                             "Check the selected organization and the API service configuration, then restart the service.")
     try:
-        failed = run_content([], platforms={source})
+        with content_repository.collect_sync_results() as results:
+            failed = run_content([], platforms={source})
     except SystemExit:
         raise HTTPException(503, "Check content sync configuration on the API service.") from None
     except (UndefinedTable, UndefinedColumn):
         raise HTTPException(503, "Apply the content reporting migrations before syncing.") from None
-    return {"status": "skipped" if failed == 2 else "partial" if failed else "completed",
-            "message": "A content sync is already running." if failed == 2 else None}
+    if failed == 2:
+        return {"status": "skipped", "message": "A content sync is already running."}
+    # An unconfigured API service can legitimately skip every collector even
+    # though the CLI exits successfully. Never report this as a completed import.
+    relevant = {"facebook": ("facebook", "facebook_insights", "facebook_page_insights"),
+                "instagram": ("instagram", "instagram_insights"),
+                "shopify": ("shopify", "ga4_channels", "shopify_orders", "ga4_store")}[source]
+    runs = {name: results.get(name, {"status": "skipped", "message": "No run recorded."}) for name in relevant}
+    problems = [f"{name} {run['status']}. {run.get('message') or 'Check source status.'}"
+                for name, run in runs.items() if run["status"] != "succeeded"]
+    status = "partial" if failed or problems else "completed"
+    if all(run["status"] == "skipped" for run in runs.values()):
+        status = "skipped"
+    if any(run["status"] == "skipped" for run in runs.values()):
+        problems.append("Check the API service configuration against the scheduled content worker.")
+    return {"status": status, "message": " ".join(problems) or None}

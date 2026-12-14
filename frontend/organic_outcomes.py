@@ -16,7 +16,7 @@ TRACKED_URL = ("https://okoostore.com/pages/black-friday-watches?utm_source=face
 def post_report(details, kind):
     latest = facebook_latest(details.get("snapshots", []), kind)
     groups = {
-        "Facebook visibility": ("reach", "impressions", "organic_distribution", "post_media_view",
+        "Facebook visibility": ("reach", "impressions", "post_media_view_organic", "post_media_view",
                                 "post_total_media_view_unique", "reactions", "comments", "shares"),
         "Facebook engagement": ("post_clicks", "link_clicks", "outbound_clicks"),
     }
