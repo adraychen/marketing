@@ -1,9 +1,9 @@
 """Read-only organic reporting adapters. Missing observations never imply zero."""
-import json
 from datetime import datetime, timedelta, timezone
 from math import isfinite
 
-from frontend.visibility import facebook_kind, facebook_latest
+from backend.organic_scope import FB_VIEW, IG_ORGANIC, NO_SPLIT, article_activity, organic_page, social_metrics
+from frontend.visibility import facebook_kind
 
 PLATFORMS = {"Facebook": "facebook", "Instagram": "instagram", "Reddit": "reddit", "Shopify Blog": "shopify"}
 
@@ -67,62 +67,45 @@ def observations(items, details):
 
 
 def metrics(items, details, page=None):
-    """Keep measurement definitions separate, including mixed GA4 context."""
+    """Scope the inputs before building any chart, card, delta or download."""
     result = {}
     blog = [i for i in items if i["source"] == "shopify"]
     if blog:
-        rows = observations(blog, details)
+        rows = article_activity(observations(blog, details))
         for label, report, field in (
             ("Google organic search impressions", "gsc_page", "impressions"),
             ("Google organic search clicks", "gsc_page", "clicks"),
-            ("Article views · all traffic", "ga4_views", "screenPageViews"),
-            ("Article landing sessions · all traffic", "ga4_landing", "sessions"),
-            ("GA4 purchases · all article landing traffic", "ga4_landing", "ecommercePurchases"),
+            ("Organic article views", "ga4_traffic", "screenPageViews"),
+            ("Organic article landing sessions", "ga4_traffic", "sessions"),
+            ("Organic article engaged sessions", "ga4_traffic", "engagedSessions"),
         ):
-            result[label] = series(rows, report, field)
-        organic = []
-        for row in rows:
-            if row["report"] != "ga4_traffic":
-                continue
-            segment = json.loads(row.get("segment") or "{}")
-            if segment.get("traffic_scope") == "landing_sessions" and segment.get("sessionDefaultChannelGroup") in {
-                "Organic Search", "Organic Social", "Organic Shopping", "Organic Video"}:
-                organic.append(row)
-        result["Organic article landing sessions"] = series(organic, "ga4_traffic", "sessions")
-        result["Organic article engaged sessions"] = series(organic, "ga4_traffic", "engagedSessions")
+            scoped = rows if report == "gsc_page" else [r for r in rows if
+                      r["traffic_scope"] == ("article_views" if field == "screenPageViews" else "landing_sessions")]
+            result[label] = series(scoped, report, field)
         sessions = result["Organic article landing sessions"]
         engaged = result["Organic article engaged sessions"]
-        result["GA4 organic engagement rate"] = {d: engaged.get(d) / v if v and engaged.get(d) is not None else None
+        result["GA4 organic engagement rate"] = {d: engaged[d] / v if v and engaged.get(d) is not None else None
                                                    for d, v in sessions.items()}
-    facebook = [i for i in items if i["source"] == "facebook"]
-    tagged = [{**r, "report": "tagged"} for i in facebook for r in details.get(i["id"], {}).get("tagged_landing", [])]
-    if facebook:
-        result["Facebook uniquely tagged landing sessions"] = series(tagged, "tagged", "sessions")
-        result["GA4 purchases · Facebook unique tags"] = series(tagged, "tagged", "ecommercePurchases")
+    # Legacy tagged_landing has manual UTM filters only. It lacks GA4 session
+    # origin verification. Social outcomes come exclusively from commerce.
     if page is not None:
-        # Reuse version deduplication and daily net-follows calculation from the existing Page report.
         from frontend.facebook_analytics import page_rows
-        rows = page_rows(page, "1900-01-01", "1900-01-01")
-        for metric, label in (("page_video_views_organic", "Facebook organic 3-second video views"),
-                              ("net_follows", "Facebook net follows · Page-wide")):
-            selected = [r for r in rows if r["metric"] == metric and r["basis"] == "day"]
-            # Separate Pages can have overlapping audiences; do not add their followers.
-            if len({r["page_id"] for r in selected}) != 1:
-                result[label] = {}
-            else:
-                result[label] = {str(r["day"]): r["value"] for r in selected}
+        rows = page_rows(organic_page(page), "1900-01-01", "1900-01-01")
+        scopes = {(r["page_id"], r["api_version"], r["reporting_offset"]) for r in rows}
+        result["Facebook organic 3-second video views"] = (
+            {str(r["day"]): r["value"] for r in rows} if len(scopes) == 1 else {})
     return result
 
 
 def total(values, start, end):
-    present = [values[d] for d in days(start, end) if values.get(d) is not None]
-    return sum(present) if present else None
+    present = [values[d] for d in days(start, end) if d in values]
+    return sum(present) if present and None not in present else None
 
 
 def engagement_rate(values, start, end):
     sessions = values.get("Organic article landing sessions", {})
     engaged = values.get("Organic article engaged sessions", {})
-    dates = [d for d in days(start, end) if sessions.get(d) is not None or engaged.get(d) is not None]
+    dates = [d for d in days(start, end) if d in sessions or d in engaged]
     if not dates or any(sessions.get(d) is None or engaged.get(d) is None for d in dates):
         return None
     denominator = sum(sessions[d] for d in dates)
@@ -166,12 +149,15 @@ def content_rows(items, details, start, end, errors, mode="Lifetime Performance"
                        "Engaged website sessions": value("Organic article engaged sessions") if blog else None,
                        "Engagement rate definition": "GA4 organic engaged landing sessions / organic landing sessions" if blog else "Unavailable",
                        "Link clicks": value("Google organic search clicks") if blog else None,
-                       "Website sessions": value("Organic article landing sessions" if blog else "Facebook uniquely tagged landing sessions"),
-                       "Conversions": value("GA4 purchases · Facebook unique tags") if not blog else None,
+                       "Website sessions": value("Organic article landing sessions") if blog else None,
+                       "Conversions": None,
                        "Data status": "Error" if item["id"] in errors else "Partial" if any(
                            value(k) is not None for k in values) else "Unavailable"})
         row = result[-1]
+        row["Performance scope"] = "Organic only"
         row["Performance basis"] = "Selected Period Performance"
+        if blog:
+            row["Organic article views"] = value("Organic article views")
         row["Website reporting period"] = f"{start} to {end}"
         if item["source"] in {"instagram", "facebook"}:
             source = item["source"]
@@ -207,94 +193,80 @@ def content_rows(items, details, start, end, errors, mode="Lifetime Performance"
 
 IG_FIELDS = {"Views / Impressions": "views", "Reach": "reach", "Likes / Reactions": "likes",
              "Comments": "comments", "Shares": "shares", "Saves": "saved", "Total engagements": "total_interactions"}
-FB_FIELDS = {"Views / Impressions": "post_media_view", "Organic views": "post_media_view_organic",
-             "Unique media viewers": "post_total_media_view_unique", "Likes / Reactions": "reactions",
-             "Comments": "comments", "Shares": "shares", "Post clicks": "post_clicks",
-             "Link clicks": "link_clicks", "Outbound clicks": "outbound_clicks"}
+FB_FIELDS = {"Views / Impressions": FB_VIEW, "Unique media viewers": "post_total_media_view_unique",
+             "Likes / Reactions": "reactions", "Comments": "comments", "Shares": "shares",
+             "Post clicks": "post_clicks", "Link clicks": "link_clicks", "Outbound clicks": "outbound_clicks"}
 
 
 def lifetime_metrics(row, observed):
-    """Never combine different snapshots or infer a missing category from a total."""
+    """Project one observation before rates, comparisons, notes or exports."""
     instagram = row["Platform"] == "Instagram"
-    kind = row["Content type"]
+    source = "instagram" if instagram else "facebook"
     row["Performance basis"] = "Lifetime Performance"
     row["Observed at (UTC)"] = observed.get("observed_at")
     row["Graph API version"] = observed.get("api_version")
-    raw = observed.get("metrics", {})
-    values = raw if instagram else facebook_latest([observed] if observed else [], kind)
-    states = values.get("availability", {})
-    diagnostics = raw.get("diagnostics", {})
+    raw = observed.get("metrics") or {}
+    values = social_metrics(source, observed)
+    states = raw.get("availability") or {}
+    diagnostics = raw.get("diagnostics") or {}
     mapping = dict(IG_FIELDS if instagram else FB_FIELDS)
     notes = []
     if instagram:
         row["Visibility definition"] = "Instagram organic media views (lifetime)"
         row["Engagement definition"] = "Instagram organic media interactions reported by Meta"
-        row["Reach definition"] = "Estimated unique Instagram accounts reached by this media"
+        row["Reach definition"] = "Organic reach unavailable"
         notes.append("Link clicks require Story media.")
     else:
-        row["Visibility definition"] = "Facebook total media views (lifetime, may include paid)"
-        row["Engagement definition"] = "Facebook post totals across distribution"
-        row["Reach definition"] = "Post reach unavailable. Unique media viewers are separate."
-        notes.append("Post saves and reach unavailable in this import.")
-        if states.get("reactions", "").startswith("Reported via"):
-            notes.append(f"Reactions — {states['reactions']}.")
-        if kind == "reel":
+        row["Visibility definition"] = "Facebook organic media views (lifetime, non-ad segment)"
+        row["Engagement definition"] = "Organic interactions unavailable"
+        row["Reach definition"] = "Organic reach unavailable"
+        notes.append("Post saves and organic reach unavailable in this import.")
+    if row["Content type"] == "reel":
+        if not instagram:
             mapping["Reel plays"] = "fb_reels_total_plays"
-    if kind == "reel":
         mapping["Reel watch time (seconds)"] = "ig_reels_video_view_total_time" if instagram else "post_video_view_time"
         mapping["Reel average watch time (seconds)"] = "ig_reels_avg_watch_time" if instagram else "post_video_avg_time_watched"
 
+    excluded = []
     for label, key in mapping.items():
-        value = values.get(key)
-        if type(value) in (int, float) and isfinite(value) and value >= 0:
-            row[label] = value / 1000 if label.endswith("(seconds)") else value
+        row[label] = values.get(key)
+        if row[label] is not None or not observed:
             continue
-        row[label] = None
-        if not observed:
-            continue
-        reason = states.get(key)
-        if reason in (None, "Availability not recorded", "Reported"):
-            reason = "Not imported" if value is None else "Invalid metric value"
-        if key == "post_media_view_organic" and reason == "Not imported":
-            reason = "Facebook is_from_ads breakdown was not imported"
-        if reason == "No data returned":
-            reason = "No data returned (may be delayed)" if instagram else "No data returned"
-        if reason == "Permission unavailable":
-            reason += " · check " + ("instagram_manage_insights" if instagram else
-                                     "pages_read_user_content for comments" if key == "comments" else "Page access for this field")
-        diagnostic = diagnostics.get(key)
-        if not instagram and key in ("link_clicks", "outbound_clicks"):
-            diagnostic = diagnostics.get("post_clicks_by_type")
-        notes.append(f"{label} — {diagnostic or reason}.")
-
-    if instagram:
-        row["Organic views"] = row["Views / Impressions"]
-        row["Engagement rate definition"] = "Instagram organic interactions / media views"
-    else:
-        counts = [row[k] for k in ("Likes / Reactions", "Comments", "Shares")]
-        if None not in counts:
-            row["Total engagements"] = sum(counts)
-        else:
-            notes.append("Engagement total requires reactions, comments and shares.")
-        row["Engagement rate definition"] = "Facebook total reactions, comments and shares / total media views"
-    views = row["Views / Impressions"]
+        state = states.get(key)
+        reason = diagnostics.get(key) or state
+        if key == FB_VIEW:
+            reason = NO_SPLIT + (" · " + reason if reason and reason != "Reported" else "")
+        elif not instagram or key not in IG_ORGANIC:
+            excluded.append(label)
+            if not reason or reason.startswith("Reported"):
+                continue
+        elif state == "No data returned":
+            reason = "No data returned (may be delayed)"
+        elif not reason or reason == "Reported":
+            reason = "Organic scope unverified" if key in raw else "Not imported"
+        notes.append(f"{label} — {reason}.")
+    if excluded:
+        notes.append(NO_SPLIT + " for " + ", ".join(excluded) + ".")
+    views = row["Organic views"] = row["Views / Impressions"]
+    if views is None and observed:
+        row["Visibility definition"] = NO_SPLIT if not instagram else "Organic media views unavailable"
+    row["Engagement rate definition"] = "Organic interactions / organic media views"
     if views and row["Total engagements"] is not None:
         row["Engagement rate"] = row["Total engagements"] / views
     elif views == 0:
-        notes.append("Engagement rate requires positive views.")
+        notes.append("Engagement rate requires positive organic views.")
     if not observed:
         notes = ["No lifetime observation imported. Check discovery and insights sync."]
     row["Metric notes"] = " ".join(notes)
-    if any(row[k] is not None for k in mapping):
-        row["Data status"] = "Reported" if all(row[k] is not None for k in mapping) else "Partial"
+    row["Data status"] = ("Reported" if all(row[k] is not None for k in mapping) else
+                          "Partial" if any(row[k] is not None for k in mapping) else "Unavailable")
 
 
 def flag_revisions(row, previous):
-    """Flag decreases without replacing the provider's latest value or summing snapshots."""
-    fields = ({"views": "Views / Impressions", "reach": "Reach"} if row["Platform"] == "Instagram" else
-              {"post_media_view": "Views / Impressions", "post_total_media_view_unique": "Unique media viewers"})
-    for key, label in fields.items():
-        old, new = previous["metrics"].get(key), row.get(label)
-        if type(old) in (int, float) and new is not None and old > new:
-            row["Metric notes"] += (f" {label} decreased from {old} at {previous['observed_at']} to {new}. "
-                                    "Verify the latest provider observation.")
+    """Compare only two observations of the same verified organic measure."""
+    source = row["Platform"].lower()
+    old = social_metrics(source, previous).get("views" if source == "instagram" else FB_VIEW)
+    new = row.get("Organic views")
+    if old is not None and new is not None and old > new:
+        row["Metric notes"] += (f" Organic views decreased from {old} at {previous['observed_at']} to {new}. "
+                                "Verify the latest provider observation.")

@@ -59,7 +59,7 @@ def test_evidence_csv_preserves_independent_claims_and_blanks():
     from frontend.organic_conversions import paid_evidence
     meta = {"platform_daily": [dict(publisher_platform="instagram", day="2026-11-14",
                                      website_purchases=1, website_purchase_value=314.5, currency="CAD")]}
-    tagged = {"channel": "Meta Paid — Facebook", "raw_attribution": {"source":"facebook"}, "currency":"CAD"}
+    tagged = {**classify({"source": "facebook", "medium": "paid_social"}), "currency": "CAD"}
     commerce = {"orders": [dict(tagged, first_order_at="2026-11-14T05:26:00Z", purchases=1, revenue=314.5)],
                 "channel_ga4": [dict(tagged, day="2026-11-14", ga4_purchases=1, ga4_purchase_revenue=314.5)]}
     rows = paid_evidence(meta, commerce, date(2026,11,12), date(2026,12,11))

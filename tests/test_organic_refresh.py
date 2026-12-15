@@ -31,9 +31,9 @@ def item(source, external_id):
 
 
 @pytest.mark.parametrize("platform,identifier,kind,values", [
-    ("Facebook", POST, "photo", {"post_media_view": 7, "post_total_media_view_unique": 3,
+    ("Facebook", POST, "photo", {"post_media_view": 100, "post_media_view_organic": 65, "post_media_view_paid": 35, "post_total_media_view_unique": 3,
                                 "post_clicks": 0, "reactions": 1, "availability": {"comments": "Permission unavailable"}}),
-    ("Instagram", PARENT, "carousel", {"views": 7, "reach": 3, "likes": 0, "saved": 0, "total_interactions": 0}),
+    ("Instagram", PARENT, "carousel", {"source": "Instagram Graph API", "views": 7, "reach": 3, "likes": 0, "saved": 0, "total_interactions": 0}),
 ])
 def test_actual_organic_screen_and_download_use_one_latest_observation(monkeypatch, platform, identifier, kind, values):
     # The original bug lived in show(), after the otherwise-correct content adapter.
@@ -49,7 +49,9 @@ def test_actual_organic_screen_and_download_use_one_latest_observation(monkeypat
     monkeypatch.setattr(organic_dashboard, "st", ui)
     monkeypatch.setattr(views, "st", ui)
     monkeypatch.setattr("frontend.instagram_report.account", lambda *a, **kw: {})
-    earlier = snapshot(13, **{**values, "views" if platform == "Instagram" else "post_media_view": 12})
+    earlier_values = ({"views": 72} if platform == "Instagram" else
+                      {"post_media_view_organic": 72, "post_media_view_paid": 28})
+    earlier = snapshot(13, **{**values, **earlier_values})
     latest = snapshot(14, **values)
 
     def api(path, params=None):
@@ -72,25 +74,46 @@ def test_actual_organic_screen_and_download_use_one_latest_observation(monkeypat
     assert exported == frame.to_csv(index=False)
     row, = csv.DictReader(io.StringIO(exported))
     assert row["Performance basis"] == LIFETIME and row["Platform ID"] == identifier
-    assert row["Views / Impressions"] == "7" and row["Observed at (UTC)"] == latest["observed_at"]
+    expected = "65" if platform == "Facebook" else "7"
+    assert row["Views / Impressions"] == expected and row["Observed at (UTC)"] == latest["observed_at"]
     assert row["Website reporting period"] == "2026-12-07 to 2026-12-13"
-    assert row["Export generated (UTC)"] and "decreased from 12" in row["Metric notes"]
+    assert row["Export generated (UTC)"] and "decreased from 72" in row["Metric notes"]
     assert row["GA4 attribution"] == "Not imported" and row["Shopify orders"] == ""
     if platform == "Facebook":
-        assert row["Organic views"] == row["Reach"] == row["Comments"] == row["Link clicks"] == ""
-        assert row["Unique media viewers"] == "3" and row["Post clicks"] == "0"
+        assert row["Organic views"] == "65"
+        assert row["Reach"] == row["Comments"] == row["Link clicks"] == ""
+        assert row["Unique media viewers"] == row["Post clicks"] == row["Likes / Reactions"] == ""
         assert "Permission unavailable" in row["Metric notes"] and row["Engagement rate"] == ""
     else:
-        assert row["Organic views"] == "7" and row["Reach"] == "3" and row["Saves"] == "0"
+        assert row["Organic views"] == "7" and row["Reach"] == row["Saves"] == ""
         assert float(row["Engagement rate"]) == 0
     assert download["file_name"].endswith("-latest.csv")
     choices["Lifetime observation"] = "Through selected end date"
     ui.download_button.reset_mock()
     organic_dashboard.show("/orgs/test")
     download = next(c.kwargs for c in ui.download_button.call_args_list if c.kwargs["file_name"].startswith("organic-content-"))
+    frame = [c.args[0] for c in ui.dataframe.call_args_list if "Platform ID" in c.args[0]][-1]
+    assert download["data"].decode("utf-8-sig") == frame.to_csv(index=False)
     historical, = csv.DictReader(io.StringIO(download["data"].decode("utf-8-sig")))
-    assert historical["Views / Impressions"] == "12" and historical["Newer observation (UTC)"] == latest["observed_at"]
+    assert historical["Views / Impressions"] == "72" and historical["Newer observation (UTC)"] == latest["observed_at"]
     assert historical["Observation cutoff"] == "Through 2026-12-13"
+    if platform == "Facebook":
+        for obs in (earlier, latest):
+            obs["metrics"].pop("post_media_view_organic")
+            obs["metrics"].pop("post_media_view_paid")
+        for cutoff in ("Through selected end date", "Latest available"):
+            choices["Lifetime observation"] = cutoff
+            ui.download_button.reset_mock()
+            ui.dataframe.reset_mock()
+            organic_dashboard.show("/orgs/test")
+            download = next(c.kwargs for c in ui.download_button.call_args_list
+                            if c.kwargs["file_name"].startswith("organic-content-"))
+            frame = next(c.args[0] for c in ui.dataframe.call_args_list if "Platform ID" in c.args[0])
+            csv_text = download["data"].decode("utf-8-sig")
+            assert csv_text == frame.to_csv(index=False)
+            missing, = csv.DictReader(io.StringIO(csv_text))
+            assert missing["Views / Impressions"] == missing["Likes / Reactions"] == missing["Organic views"] == ""
+            assert missing["Visibility definition"] == "Organic breakdown unavailable"
     choices["Content performance basis"] = "Selected Period Performance"
     ui.download_button.reset_mock()
     organic_dashboard.show("/orgs/test")
@@ -201,12 +224,12 @@ def test_missing_total_keeps_independent_measurements_without_blending_observati
                        availability={"post_media_view": "Unsupported metric"})
     data = {"local": {"lifetime_snapshots": [first, current, current]}}
     row, = content_rows([item("facebook", POST)], data, START, END, {})
-    assert row["Views / Impressions"] is None and row["Engagement rate"] is None
-    assert row["Total engagements"] == 2 and row["Organic views"] == 0
-    assert "Unsupported metric" in row["Metric notes"]
+    assert row["Views / Impressions"] == 0 and row["Engagement rate"] is None
+    assert row["Total engagements"] is None and row["Organic views"] == 0
+    assert "Organic breakdown unavailable" in row["Metric notes"]
     data["local"]["latest_lifetime"] = snapshot(14, post_media_view=12, comments=1)
     row, = content_rows([item("facebook", POST)], data, START, END, {}, latest=True)
-    assert row["Views / Impressions"] == 12 and row["Comments"] == 1
+    assert row["Views / Impressions"] is None and row["Comments"] is None
     assert row["Total engagements"] is None and row["Shares"] is None
 
 

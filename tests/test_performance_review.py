@@ -22,12 +22,12 @@ def test_placement_and_missing_metrics():
 
 
 def test_reviews_separate_formats_and_age():
-    base = {"Content": "post", "Platform": "Facebook", "Content type": "Reel",
+    base = {"Content": "post", "Platform": "Instagram", "Content type": "Reel", "Performance scope": "Organic only",
             "Performance basis": "Lifetime Performance", "Publication date (UTC)": "2026-01-01",
-            "Views / Impressions": 100, "Shares": 1}
-    rows = [base, dict(base, Shares=0), dict(base, Shares=2), dict(base, Shares=None),
+            "Views / Impressions": 100, "Comments": 1}
+    rows = [base, dict(base, Comments=0), dict(base, Comments=2), dict(base, Comments=None),
             {**base, "Content type": "photo"}, {**base, "Publication date (UTC)": "2026-01-08"}]
-    ranked = review([enrich(r, date(2026, 1, 9)) for r in rows], "Shares per 1,000 views", cohort, "test")
+    ranked = review([enrich(r, date(2026, 1, 9)) for r in rows], "Comments per 1,000 views", cohort, "test")
     assert ranked[0]["Group median"] == 10
     assert sum(r["Group median"] is None for r in ranked) == 3
     assert ranked[-2]["Next test"] == "test"

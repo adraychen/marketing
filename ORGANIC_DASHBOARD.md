@@ -1,9 +1,26 @@
-# Organic Advertising reporting
+# Organic Marketing
 
-The Organic Marketing navigation opens the redesigned Organic Advertising dashboard.
-It uses the existing Streamlit application, authenticated content endpoints, content
-catalog, daily metrics, Facebook Page analytics and lifetime observations. No database
-migration, historical rewrite, new integration, or Paid Advertising code change is required.
+The dashboard, summaries, content comparisons and exports share the scope checks in
+`backend/organic_scope.py`. Apply the policy to each metric before computing rates,
+trends or rankings. The raw API observations remain available for diagnostics.
+A blank and a reason indicate missing evidence. A reported organic zero remains zero.
+Mixed totals and unknown measurements are excluded from both performance scopes.
+No database migration or historical rewrite is required.
+
+## Metric sources
+
+| Source | Included evidence | Excluded evidence |
+|---|---|---|
+| [Facebook Post Insights](https://developers.facebook.com/docs/graph-api/reference/insights/) v26 | The explicit non-ad segment of lifetime `post_media_view` requested with `breakdown=is_from_ads`, stored as `post_media_view_organic` | The unsplit view counter, follower split, unique viewers, reactions, comments, shares, video counters and clicks. The post engagement rate lacks a verified numerator. |
+| Facebook Page Insights | Daily `page_video_views_organic` counts plays reaching three seconds or nearly the whole video for shorter clips. Explicit manual organic Page observations stay separate. | Total and paid plays, net follows, audience counts and combined manual observations. The Page series cannot fill a post metric. |
+| [Instagram Media Insights](https://developers.facebook.com/documentation/instagram-platform/reference/instagram-media/insights) | Lifetime Graph media `views`, `likes`, `comments` and `total_interactions` on the original media or carousel parent. Divide interactions by positive views from that observation. | `total_views`, `total_likes` and `total_comments` include promotions. The current imports lack sufficient evidence for standalone shares, saves, reach and watch time. |
+| Instagram account | An explicit ORGANIC bucket in the selected period up to 30 days | Account totals, individual media surfaces and reach estimated by subtraction. |
+| Shopify Blog | Search Console page and query results kept separate. GA4 article views and landing sessions use Organic Search, Social, Shopping or Video session groups. Engagement rate uses complete organic engaged sessions and sessions for the same dates and property. | All-source landing reports, advertising media, unclassified sessions and shared destination traffic. |
+| Paid Ads | Existing ad delivery and campaign definitions. A Meta campaign website match needs a unique source, paid medium and campaign tuple. | Paid post segments overlapping ad delivery, unpartitioned content totals, organic tags and conflicting campaign identifiers. |
+
+Reddit organic collection is unavailable. A publication or lack of advertising in a date
+window provides no evidence about lifetime distribution. Never subtract paid unique
+reach from total reach. An absent or contradictory split keeps the result unavailable.
 
 ## Lifetime content and selected dates
 
@@ -17,18 +34,6 @@ reports. Use the observation time when comparing downloads. Identical observatio
 the same day may share the earlier stored timestamp. The latest successful sync and
 export generation time describe different events.
 
-- [Instagram Media Insights](https://developers.facebook.com/documentation/instagram-platform/reference/instagram-media/insights)
-  uses the parent ID for a carousel. Media views, likes, comments and total interactions
-  are organic. Media reach is estimated. Link clicks are Story-only. Feed and Reel
-  requests omit breakdowns. Account breakdowns describe surfaces and cannot establish
-  a media-level audience. The media rate divides reported interactions by positive views.
-- [Facebook Post Insights](https://developers.facebook.com/docs/graph-api/reference/insights/)
-  supplies total lifetime media views, unique viewers and post clicks. Only an explicit
-  non-ad bucket from the separate `post_media_view` request with `breakdown=is_from_ads`
-  supplies organic views. Never add the subset to the total. Post reach fields retired
-  above v25 are excluded. Missing link-click categories stay empty even with zero total
-  post clicks. The rate requires reactions, shares, comments and positive total views
-  from the same observation.
 - Metric notes explain missing figures and flag decreases from the last observation
   on or before the selected end. Empty responses can reflect processing delays.
   Graph failures use numeric codes and controlled messages without upstream payloads.
@@ -38,7 +43,9 @@ export generation time describe different events.
   Sessions require matching GA4 session and manual source, medium, campaign and content
   evidence. Same-day GA4 attribution is withheld when the start of the local day precedes
   publication. Eligible Shopify orders use last-visit tags, with existing exclusions.
-  Do not combine these two purchase counts.
+  Do not combine these two purchase counts. A tag reused by a known ad creative
+  cannot identify organic activity. See [channel attribution](CHANNEL_ATTRIBUTION.md).
+  A previous Shop order remains unattributed to Instagram.
 
 ## Diagnosing a refresh
 
@@ -59,41 +66,17 @@ the requested dates. Never extend coverage via a manual database edit.
 
 ## Reporting behavior
 
-- Platform radio: All Organic, Facebook, Instagram, Reddit, Shopify Blog.
-- Shared 7/30/90/custom dates, with the preceding equal-length period. Activity is
-  filtered by source reporting date; publication counts use UTC publication dates.
-- Older content remains eligible for current activity. Publication counts describe
-  the imported catalog, not a guaranteed complete inventory of everything published.
-- Organic Performance contains six headline cards and a platform table. A card with
-  one supported contributing scope uses that scope (shown in its help); incompatible
-  visibility definitions and overlapping attribution scopes are not added together.
-- Performance Overview, content table, daily charts and their CSV exports follow the
-  selected content. The platform summary continues to describe the platform filter.
-- Plotly uses Paid's colors and chart styling. Previous dates align by ordinal day,
-  retaining original dates in hover. Missing dates stay null; explicit zeros stay zero.
-- Deltas require every day in both periods and a nonzero baseline. Content aggregates
-  with multiple items do not show deltas because per-item completeness is not proven.
-  Facebook Page organic-video deltas can use complete daily Page coverage.
-- Reported totals may cover only some dates/items. Partial status and captions identify
-  this limitation. Properties/time zones/currencies with conflicting scopes are not summed.
-- Missing social engagement, reach, saves and outbound clicks stay unavailable. No
-  reach is summed, lifetime totals are not transformed into daily values, and no
-  cross-platform social engagement rate is calculated.
-
-## Current metrics
-
-| Platform | Period metrics supported by existing imports | Limitations |
-|---|---|---|
-| Facebook | Organic 3-second video views at Page scope; Page-wide net follows; GA4 landing sessions and purchases for verified unique organic content tags | Page views are not individual-post metrics. Net follows can reflect paid and unpaid exposure. Post views/interactions/clicks remain lifetime observations in details. Per-post reach and daily interactions are unavailable. |
-| Shopify Blog | Search Console organic search impressions/clicks; GA4 organic-channel article landing sessions, engaged sessions and engagement rate | Search clicks are not social outbound clicks. GA4 organic engagement rate uses engaged landing sessions / landing sessions. Channel-level purchases are not imported. |
-| Instagram | Imported publications, tagged website outcomes and any explicit organic account figures | Lifetime media measurements appear in the content table. No separate account organic total is inferred from media surfaces. |
-| Reddit | Imported publication count if a content catalog becomes available | Existing Reddit Ads integration does not provide organic post data. |
-
-All-source article views, landing sessions and GA4 purchases remain in a separate
-website-context section and the detailed article report. They may include paid traffic
-and are excluded from organic headline metrics. Facebook and blog sessions can overlap
-and are not summed. GA4 purchases are not canonical Shopify orders or proof of causality.
-Broad destination-page Facebook referrals are not credited to individual posts.
+- Headline cards and daily charts cover source reporting dates. Publication counts use UTC.
+  The publication filter selects content independently of the platform summary. A post
+  lifetime observation does not become daily activity.
+- Comparisons align the preceding period by day. Deltas require complete dates and a
+  positive prior baseline. Multiple properties, currencies, time zones or different
+  visibility definitions cannot form an aggregate. No cross-platform reach is calculated.
+- The web table and CSV share one projection. The table may hide empty columns.
+  Content comparisons require three measured peers of the same platform, format,
+  performance basis and age band. Missing values cannot generate recommendations.
+- The report builder uses the end-date cutoff and the selected sources. Prior generated
+  reports and visibility summaries are invalidated when the scope policy changes.
 
 ## Preserved tools and implementation
 
@@ -109,35 +92,13 @@ CSV downloads; Streamlit metric cards and radio controls retain the Paid present
 `frontend/content_marketing.py`, `frontend/organic_summary.py` and
 `frontend/facebook_analytics.py` accept optional shared dates. Existing callers retain
 their original date controls. The dashboard's content-tools toggle retains campaign
-associations, historical visibility reports, Page analytics, manual observation editing,
-SEO/indexing details and UTM generation. Individual article/post details are also
-available directly below the content table.
+associations, historical visibility reports, organic Page analytics, manual organic
+Page editing, SEO details and UTM generation. Viewing reports never changes a snapshot.
 
-Reads use the existing per-item endpoint for each period. This avoids backend changes
-but large catalogs require more requests. No writes or syncs occur when filters change.
-Existing authorization and manual-observation edit permissions remain in force.
+## Regression checks
 
-## Original rollout validation and operational limits
-
-Current regression tests in `tests/test_organic_refresh.py` cover the Organic Marketing
-page and its CSV, new observations after publication, independent metric states, Graph
-errors, organic breakdowns, carousel identity, skipped collectors and attribution boundaries.
-The following notes describe the earlier rollout.
-
-Tests in `tests/test_organic_dashboard.py` cover platform/content filtering, old-content
-activity, missing versus zero, multiple properties, unique-tag deduplication, exclusion
-of paid/mixed traffic, lifetime-versus-period separation, error status, CSV scope,
-daily gaps, previous-date alignment and period requests. Existing content, Facebook,
-organic, export and paid regression tests are also exercised.
-
-No live permissions were changed or verified. Source status exposes current import
-errors; existing Facebook tools expose metric-specific API availability. Actual values
-depend on successful imports and existing Meta/GA4/Search Console access. Deployment
-and authenticated production validation are separate from local implementation.
-
-Local validation: 68 tests passed, 2 database-dependent tests skipped, and 3 existing
-render tests deselected with `-k 'not render'`. The new dashboard's actual Streamlit
-widget test passed, including Facebook and Shopify content selection, opening the
-preserved tools, shared date controls, and avoiding duplicate download widget keys.
-That widget test was rerun successfully after the final UI adjustment. `git diff
---check` passed. No production sync or database test credentials were used.
+Run `python -m pytest -q` from the activated project environment. Set
+`TEST_LOCAL_UI=1` to include the local demo servers. The focused coverage in
+`test_organic_scope.py` and `test_organic_refresh.py` checks both cutoff choices,
+the rendered table and CSV bytes, the non-ad breakdown, independent Instagram
+measurements, tracking conflicts and missing values.

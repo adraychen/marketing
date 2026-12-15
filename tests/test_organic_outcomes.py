@@ -8,10 +8,8 @@ def test_black_friday_observation_and_missing_attribution():
                    "post_clicks": 0, "availability": {"comments": "Permission unavailable"}}}], "daily": []}
     metrics, diagnostics, outcomes = post_report(details, "link")
     values = {row["metric"]: row["value"] for row in metrics}
-    assert values["post_clicks"] == 0
-    assert values["post_media_view"] == 11
-    assert values["post_total_media_view_unique"] == 4
-    assert all(values[key] is None for key in ("link_clicks", "outbound_clicks", "reach", "impressions", "shares"))
+    assert values == {"post_media_view_organic": None}
+    assert metrics[0]["availability"] == "Organic breakdown unavailable"
     assert diagnostics[0]["diagnostic"] == "Post-specific attribution unavailable: destination URL lacks unique UTM tagging."
     assert diagnostics[0]["suggested_future_url"] == TRACKED_URL
     assert outcomes == []

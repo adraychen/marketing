@@ -8,6 +8,7 @@ from backend.metrics import previous_period
 from frontend.client import APIError, call
 from frontend.commerce import load_commerce
 from frontend.meta_ads import add_meta_report
+from backend.organic_scope import POLICY_VERSION
 from frontend.reports import Report, add_ads, add_content, add_facebook_analytics
 from frontend.tiktok_ads import TIKTOK_NOTE, campaign_totals
 
@@ -300,7 +301,7 @@ def show_report_builder(org, base, mode):
         st.write(f'Previous period: {prior_start} to {prior_end}')
     for warning in warnings:
         st.warning(warning)
-    scope = repr((org['id'], kind, start, end, compare, selected, choices, drafts, ai, sync_details, warnings))
+    scope = repr((POLICY_VERSION, org['id'], kind, start, end, compare, selected, choices, drafts, ai, sync_details, warnings))
     if st.button('Generate report', type='primary', disabled=not selected):
         st.session_state.pop(f'{prefix}:generated', None)
         try:

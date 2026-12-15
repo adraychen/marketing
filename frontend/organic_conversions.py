@@ -1,5 +1,6 @@
 """Separate tagged GA4 sessions from Shopify last-visit orders."""
 from backend.organic_links import SOURCES, tracked_url
+from backend.channels import VERSION
 
 GA = {"Tagged sessions": "sessions", "Engaged sessions": "engaged_sessions",
       "Product views": "product_views", "Adds to cart": "add_to_carts", "Checkouts": "checkouts",
@@ -23,6 +24,7 @@ def outcomes(data, platform, external_id=None):
         result[label + " latest sync"] = " · ".join(str(v) for v in (
             run.get("status"), run.get("finished_at"), run.get("message")) if v) or None
         rows = [r for r in data.get(key, []) if r.get("channel") == channel and r.get("content_id")
+                and r.get("attribution_scope") == "organic" and r.get("classification_version") == VERSION
                 and (external_id is None or str(r["content_id"]) == str(external_id))]
         scopes = {(r.get(account), r.get("currency"), r.get("timezone")) for r in rows}
         if data.get("error"):
@@ -66,6 +68,9 @@ def attach(row, data, item=False):
     platform = row["Platform"]
     if platform not in SOURCES:
         return
+    if platform != "Shopify Blog":
+        # Never keep a legacy landing-page or mixed session fallback.
+        row["Website sessions"] = row["Conversions"] = None
     identifier = row.get("Platform ID") if item else None
     if item and not identifier:
         return
@@ -76,8 +81,6 @@ def attach(row, data, item=False):
             row["Website sessions"] = result["Tagged sessions"]
             row["Conversions"] = result["GA4 purchases"]
             row["Conversion source"] = "GA4 manual tags"
-    elif platform == "Facebook" and (row.get("Conversions") is not None or row.get("Website sessions") is not None):
-        row["Conversion source"] = "GA4 unique landing tag"
     if row.get("Data status") == "Unavailable" and any(result[k] is not None for k in (*GA, *SHOP)):
         row["Data status"] = "Partial"
 
@@ -100,7 +103,8 @@ def paid_evidence(meta, commerce, start, end):
     for key, label, count, value in (("channel_ga4", "GA4 session", "ga4_purchases", "ga4_purchase_revenue"),
                                      ("orders", "Shopify last visit", "purchases", "revenue")):
         for r in commerce.get(key, []):
-            if not r.get("channel", "").startswith("Meta Paid") or not r.get(count):
+            if (r.get("attribution_scope") != "paid" or r.get("classification_version") != VERSION
+                    or not r.get("channel", "").startswith("Meta Paid") or not r.get(count)):
                 continue
             tags = r.get("raw_attribution") or {}
             rows.append({"Source": label, "Platform": tags.get("source"),

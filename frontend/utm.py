@@ -3,6 +3,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import streamlit as st
 
+from backend.organic_links import CLICK_IDS
+
 
 def slug(value):
     return re.sub(r"[^a-z0-9]+", "_", value.lower()).strip("_")
@@ -19,7 +21,10 @@ def build_utm_url(destination, platform, campaign, content):
     if not campaign or not content:
         raise ValueError("Enter a campaign and a unique content identifier.")
     tags = {"utm_source": source, "utm_medium": medium, "utm_campaign": campaign, "utm_content": content}
-    query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True) if key not in tags]
+    params = parse_qsl(parts.query, keep_blank_values=True)
+    if any(key.lower() in CLICK_IDS for key, _ in params):
+        raise ValueError("Choose a URL without advertising click identifiers.")
+    query = [(key, value) for key, value in params if not key.lower().startswith("utm_")]
     return urlunsplit(parts._replace(query=urlencode([*query, *tags.items()])))
 
 

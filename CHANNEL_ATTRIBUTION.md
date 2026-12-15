@@ -1,6 +1,19 @@
 # Channel classification and attribution
 
-Rules version: `2026-11-17.1`. Labels are a reporting projection over retained evidence. Existing Shopify stored channel labels are exposed as `stored_channel`; no historical order rows are rewritten by viewing a report. Existing UTM-attributed order/revenue counters still mean explicit UTM presence, not a verified advertising conversion or matched campaign.
+The reporting classifier uses version `2026-12-14.1`. It retains original UTMs and the
+legacy Shopify label for audit. The storewide UTM counters indicate tag presence.
+Organic performance requires an exact, unique match to a published item, including
+its content identifier. GA4 session source, medium and campaign must agree with the
+manual tags, with the item already published at the start of the local day.
+Eligible Shopify orders use the last recorded visit and order creation time.
+
+Generated links use `okoo_organic` with medium `organic_social` for Facebook and
+Instagram, or `content` for a Shopify article. Builders reject advertising click IDs.
+A paid medium paired with the reserved organic campaign is ambiguous. The organic
+registry rejects duplicate owners, conflicting click identifiers and exact tuples
+also found in imported Meta ad destinations. A Meta campaign requires its own
+unique source, paid medium and campaign match. A Shop referral alone cannot identify
+an Instagram sale. Never add provider-attributed purchases to canonical Shopify orders.
 
 ## Audit findings
 
@@ -9,7 +22,7 @@ Rules version: `2026-11-17.1`. Labels are a reporting projection over retained e
 - Storewide GA4 previously retained session source/medium/campaign but not manual content/term tags. It already included Instagram referral sessions; the missing distinction was classification, not proof of Instagram content publication.
 - Google Ads reports its own campaign inventory and conversions. Its campaign type remains authoritative: a `google / cpc` website label is not evidence that every Google Ads campaign is Search.
 - Meta originally imported daily ad results without publisher_platform. New platform observations are stored separately; they never enter the original overview/campaign purchase totals.
-- Facebook imports Page content and lifetime observations. Those observations do not establish website sessions, and Page views are not individual-post reach. No owned Instagram content/API access is assumed.
+- Facebook imports Page content and lifetime observations. Those observations do not establish website sessions, and Page views are not individual-post reach. Instagram media use a separate authorized catalog.
 
 ## Classification rules
 
@@ -21,7 +34,7 @@ Rules version: `2026-11-17.1`. Labels are a reporting projection over retained e
 | Meta Paid — Instagram | Instagram alias or exact recognized Instagram referral hostname and an explicit paid medium |
 | Meta Paid — Platform Unknown | meta source with paid medium; Facebook versus Instagram cannot be inferred |
 | Facebook Organic Content | organic_social plus an exact source/medium/campaign/content tuple uniquely matching one imported Facebook post, with publication-date evidence |
-| Instagram Organic Content | Same evidence rule for a future imported Instagram item; no such items are currently imported |
+| Instagram Organic Content | Same evidence rule for a published Instagram item |
 | Facebook Referral — Unattributed | Facebook origin without a unique owned-content match or explicit paid medium |
 | Instagram Referral — Unattributed | Instagram origin without a unique owned-content match or explicit paid medium; applies even if Okoo has no Instagram posts |
 | Shopify Blog / Organic Search | Explicit shopify_blog / content tag; alternatively google / organic with a known `/blogs/` landing path. Storewide imports do not currently supply that path to the classifier |

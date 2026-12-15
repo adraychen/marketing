@@ -113,6 +113,8 @@ def social(base, placement, data, previous, start, end, currency, selected):
 
 
 def enrich(row, end):
+    if row.get("Performance scope") != "Organic only":
+        raise ValueError("Content comparisons require scope-filtered organic rows.")
     r = dict(row)
     try:
         observed = date.fromisoformat(str(r.get("Observed at (UTC)") or end)[:10])
@@ -120,7 +122,7 @@ def enrich(row, end):
         r["Age in days"] = age if age >= 0 else None
     except (ValueError, TypeError):
         r["Age in days"] = None
-    for field in ("Total engagements", "Shares", "Saves", "Comments", "Likes / Reactions"):
+    for field in ("Total engagements", "Comments", "Likes / Reactions"):
         r[field + " per 1,000 views"] = divide(r.get(field), r.get("Views / Impressions"), 1000)
     r["Purchases / sessions %"] = divide(r.get("Conversions"), r.get("Website sessions"), 100)
     return r

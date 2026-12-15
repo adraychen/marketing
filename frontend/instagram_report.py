@@ -13,7 +13,7 @@ def account(route, start, end, organic=False):
         st.subheader("Account performance")
         st.caption("Account totals may include ads. They cannot be assigned to individual reposts. "
                "Followers and published media reflect the current profile. Choose up to 30 days for insights.")
-    key = "instagram-account-v2:" + route
+    key = "instagram-account-v3:" + route
     period = (str(start), str(end))
     refresh = not organic and st.button("Refresh account insights", key=key + ":refresh")
     if refresh or st.session_state.get(key, (None,))[0] != period:
@@ -28,7 +28,16 @@ def account(route, start, end, organic=False):
         st.session_state[key] = period, rows
     rows = st.session_state[key][1]
     if organic:
-        return {row["Metric"]: row.get("Organic") for row in rows if "Metric" in row}
+        from backend.organic_scope import compatible, measurement
+        result = {}
+        for row in rows:
+            key = row.get("Metric")
+            if key not in {"Views", "Accounts reached", "Interactions"}:
+                continue
+            # Only the explicit non-ad account bucket. Never subtract paid reach.
+            value = row.get("Organic")
+            result[key] = value if key not in result and compatible(row, key) and measurement(value) else None
+        return result
     values = {row["Metric"]: row["Value"] for row in rows}
     for col, label in zip(st.columns(3), ("Views", "Accounts reached", "Followers")):
         value = values.get(label)

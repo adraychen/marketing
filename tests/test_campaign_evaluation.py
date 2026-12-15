@@ -58,6 +58,25 @@ def test_promaster_funnel_uses_original_categories_and_no_false_journey():
     assert result['funnel'][2]['change'] == 0
 
 
+@pytest.mark.parametrize("medium", ["organic_social", "referral", "unknown"])
+def test_nonpaid_tags_on_ads_never_credit_paid_campaign_or_ai(medium):
+    args = fixture()
+    creative = args[0]["ads"][0]["creative"]
+    creative["link_url"] = creative["link_url"].replace("paid_social", medium)
+    args[2]["ga4"][0]["medium"] = medium
+    args[3]["snapshots"][1]["data"]["rows"][0]["medium"] = medium
+    args[3]["orders"] = [{"utm": dict(source="facebook", medium=medium, campaign="dive"),
+                          "shop": "store", "order_id": "order"}]
+    result = evaluate(args)
+    campaign, = result["campaigns"]
+    assert campaign["funnel"][0]["count"] == 171
+    assert result["unallocated_shopify_orders"] == 1
+    assert campaign["profitability"]["shopify_attributed_orders"] is None
+    evidence = review_ai.campaign_evidence(campaign)
+    assert evidence["ga4_session_outcomes"] == evidence["ga4_campaign_outcomes"] == []
+    assert evidence["profitability"]["shopify_attributed_revenue"] is None
+
+
 def test_partial_fields_do_not_turn_into_zero_or_complete_ratios():
     args = fixture()
     args[0]['daily'].append({'campaign_id': 'c1', 'day': '2026-11-10', 'spend': 1, 'impressions': 10})

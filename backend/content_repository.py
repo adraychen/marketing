@@ -1,4 +1,7 @@
+from collections import defaultdict
 from contextlib import contextmanager
+
+from backend.organic_scope import article_activity, organic_post
 from contextvars import ContextVar
 from urllib.parse import parse_qs, urlsplit
 
@@ -156,31 +159,35 @@ def catalog(org):
 def organic_summary(org, start, end):
     with database() as cur:
         cur.execute("""
-            select d.report,d.source_account,d.currency,
-                   sum((d.metrics->>'screenPageViews')::numeric) as article_views,
-                   sum((d.metrics->>'sessions')::numeric) as landing_sessions,
-                   sum((d.metrics->>'ecommercePurchases')::numeric) as landing_purchases,
-                   sum((d.metrics->>'purchaseRevenue')::numeric) as landing_revenue,
-                   sum((d.metrics->>'clicks')::numeric) as search_clicks,
-                   sum((d.metrics->>'impressions')::numeric) as search_impressions
+            select d.report,d.source_account,d.currency,d.timezone,d.segment,d.metrics
             from marketing_content_daily_metrics d
             join marketing_content_items i on (i.organization_id,i.id)=(d.organization_id,d.item_id)
             where d.organization_id=%s and i.source='shopify' and d.day between %s and %s
-                and d.report in ('ga4_views','ga4_landing','gsc_page')
-            group by d.report,d.source_account,d.currency
-            order by d.report,d.source_account,d.currency
+                and d.report in ('ga4_traffic','gsc_page')
         """, (org, start, end))
-        return cur.fetchall()
+        groups = defaultdict(list)
+        for r in article_activity(cur.fetchall()):
+            groups[r["report"], r["traffic_scope"], r["source_account"], r["currency"], r["timezone"]].append(r)
+    result = []
+    for (report, scope, account, currency, zone), rows in groups.items():
+        summary = {"report": report, "traffic_scope": scope, "source_account": account,
+                   "currency": currency, "timezone": zone, "scope": "organic"}
+        for label, key in (("article_views", "screenPageViews"), ("landing_sessions", "sessions"),
+                           ("search_clicks", "clicks"), ("search_impressions", "impressions")):
+            values = [row["metrics"].get(key) for row in rows]
+            summary[label] = sum(values) if None not in values else None
+        result.append(summary)
+    return result
 
 
 def organic_post_summary(org, start, end):
     """One latest observation per Facebook item published in the UTC date cohort."""
     with database() as cur:
         cur.execute("""
-            select i.id, s.metrics, s.observed_at
+            select i.id, s.metrics, s.observed_at, s.api_version
             from marketing_content_items i
             left join lateral (
-                select metrics, observed_at from marketing_content_metric_snapshots
+                select metrics, observed_at, api_version from marketing_content_metric_snapshots
                 where organization_id=i.organization_id and item_id=i.id
                     and observed_day between %s and %s
                 order by observed_at desc limit 1
@@ -189,7 +196,7 @@ def organic_post_summary(org, start, end):
                 and (i.published_at at time zone 'UTC')::date between %s and %s
             order by i.id
         """, (start, end, org, start, end))
-        return cur.fetchall()
+        return [organic_post(r) for r in cur.fetchall()]
 
 
 def details(org, item_id, start, end):

@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 
-from backend.facebook_analytics import AUDIENCE
+from backend.organic_scope import FB_VIEW, NO_SPLIT, article_activity, organic_post, organic_page
 from backend.metrics import previous_period, ratio, summarize
 from backend.models import Creative
 from backend.review import MIN_CLICKS, weekly_review
@@ -20,7 +20,7 @@ from frontend.content_marketing import GA_LABELS, SOURCE_LABELS, grouped
 from frontend.facebook_analytics import availability_rows, manual_rows, page_rows
 from frontend.tiktok_ads import TIKTOK_NOTE, campaign_totals
 from frontend.visibility import (
-    facebook_changes, facebook_kind, facebook_latest, prepublication_rows, search_queries, search_totals, seo_review,
+    facebook_changes, facebook_kind, search_queries, search_totals, seo_review,
     source_status,
 )
 from frontend.views import coverage, metric_by_resource, period_rows
@@ -345,8 +345,7 @@ def add_ads(report, account, route, params, start, end, week_end, terms, drafts,
 def add_content(report, route, catalog, campaign, params, terms=False):
     items = [item for item in catalog["items"] if not campaign or campaign in item["campaigns"]]
     report.table("Published content catalog", items)
-    report.note("Per-post GA4 outcomes require a content-specific link unique to the Facebook post. "
-                "They are tagged landing-session outcomes.")
+    report.note("Organic content metrics require verified non-ad delivery. Website outcomes require unique organic attribution.")
     sources = {row["source"]: row for row in catalog["sources"]}
     report.table("Content source status", [
         {"source": source, "label": label, "status": source_status(sources.get(source)),
@@ -364,24 +363,23 @@ def add_content(report, route, catalog, campaign, params, terms=False):
     article_dashboard = []
     meta_dashboard = []
     facebook_snapshots = {}
-    post_landing = []
-    organic_metrics, organic_diagnostics, organic_outcomes = [], [], []
+    organic_metrics, organic_diagnostics = [], []
     search, queries, diagnostics, facebook, reels, intervals, coverage_rows = [], [], [], [], [], [], []
     for item in items:
         details = call(f"{route}/items/{item['id']}", params=params)
         context = {"item_id": item["id"], "title": item["title"]}
         metadata = details.get("metadata", {})
         review = {**context, "published_at": item["published_at"], "url": item["url"]}
-        item_daily = details["daily"]
-        item_snapshots = details["snapshots"]
+        item_daily = article_activity(details["daily"]) if item["source"] == "shopify" else []
+        item_snapshots = [organic_post(r) for r in details["snapshots"]] if item["source"] == "facebook" else []
         if item["source"] == "facebook" and str(params["start"]) <= str(item["published_at"])[:10] <= str(params["end"]):
-            latest = max(item_snapshots, key=lambda row: row["observed_at"], default={})
-            meta_dashboard.append({"metrics": latest.get("metrics")})
+            cutoff = details.get("lifetime_snapshots", item_snapshots)
+            meta_dashboard.append(organic_post(max(cutoff, key=lambda row: row["observed_at"], default={})))
 
         if item["source"] == "shopify":
             from frontend.organic_summary import article_row
             article_dashboard.append(article_row(item, item_daily))
-            for report_kind in ("ga4_views", "ga4_landing", "ga4_traffic", "ga4_facebook", "gsc_page", "gsc_query"):
+            for report_kind in ("ga4_traffic", "gsc_page", "gsc_query"):
                 if report_kind == "gsc_query" and not terms:
                     continue
                 for (source,), records in grouped(
@@ -426,18 +424,12 @@ def add_content(report, route, catalog, campaign, params, terms=False):
                 totals = search_totals(records)
                 if totals["impressions"] and totals["clicks"] == 0:
                     observations.append(f"{source} reported {totals['impressions']:,} impressions and zero clicks.")
-            for row in prepublication_rows(item, item_daily):
-                observations.append(f"GA4 reported {row['views']:g} views on {row['day']} before the recorded "
-                                    f"publication date {row['publication_date_in_ga4_timezone']} in {row['timezone']}. "
-                                    "Check publication history, previews, and path reuse.")
             diagnostics.extend({**context, "observation": note} for note in observations)
         elif item["source"] == "facebook":
             from frontend.organic_outcomes import post_report
-            metric_rows, diagnostic_rows, outcome_rows = post_report(details, facebook_kind(item, metadata))
+            metric_rows, diagnostic_rows, _ = post_report(details, facebook_kind(item, metadata))
             organic_metrics.extend({**context, **row} for row in metric_rows)
             organic_diagnostics.extend({**context, **row} for row in diagnostic_rows)
-            organic_outcomes.extend({**context, **row} for row in outcome_rows)
-            post_landing.extend({**context, **row} for row in details.get("tagged_landing", []))
             facebook_snapshots[item["id"]] = item_snapshots
             kind = facebook_kind(item, metadata)
             facebook_review.append({
@@ -445,20 +437,20 @@ def add_content(report, route, catalog, campaign, params, terms=False):
                 "destination_links": metadata.get("links"),
                 "facebook_id": metadata.get("external_id"), "content_type": kind,
                 "media_reference": metadata.get("media_reference"),
-                "distribution": "Published Page content. Paid distribution is unverified.",
+                "distribution": "Only the explicit non-ad view segment is reported.",
                 "metadata_status": "Imported" if "message" in metadata else "Post text has not been collected",
             })
+            observation = max(item_snapshots, key=lambda row: str(row["observed_at"]), default={})
+            value = observation.get("metrics", {}).get(FB_VIEW)
             latest = {**context, "content_type": kind, "published_at": item["published_at"], "url": item["url"],
-                      "source": "Facebook Graph API", **facebook_latest(item_snapshots, kind)}
+                      "source": "Facebook Graph API", "observed_at": observation.get("observed_at"),
+                      FB_VIEW: value, "availability": "Reported" if value is not None else NO_SPLIT}
             facebook.append(latest)
             if kind in {"reel", "video"}:
                 reels.append(latest)
             intervals.extend({**context, **row} for row in facebook_changes(item_snapshots))
-            if not item_snapshots or latest["post_media_view"] is None:
-                diagnostics.append({**context, "observation": "Facebook media views are unavailable in the latest observation."})
-            if kind == "reel" and latest["total_video_retention_graph"] is None:
-                state = latest["availability"]["total_video_retention_graph"]
-                diagnostics.append({**context, "observation": f"Reel retention is unavailable. {state}."})
+            if value is None:
+                diagnostics.append({**context, "observation": NO_SPLIT})
         daily.extend({**context, **split_metrics(row)} for row in item_daily if terms or row["report"] != "gsc_query")
         snapshots.extend({**context, "period": "lifetime", **split_metrics(row)} for row in item_snapshots)
         post_links.extend({**context, **row} for row in details["links"])
@@ -481,17 +473,11 @@ def add_content(report, route, catalog, campaign, params, terms=False):
         from frontend.organic_summary import post_total
         report.table("Facebook posts and Reels dashboard metrics", [{"Platform": "Facebook",
             "Content published": len(meta_dashboard),
-            "Media views": post_total(meta_dashboard, ("post_media_view",)),
-            "Interactions": post_total(meta_dashboard, ("reactions", "comments", "shares")),
-            "Post clicks": post_total(meta_dashboard, ("post_clicks",))}])
-        report.note("Meta content summary covers selected posts published in the report's UTC period using each item's latest "
-                    "lifetime observation within the period. It is not period activity or unique reach; paid distribution may be included. "
-                    "Instagram owned-content tracking is untracked; referral traffic is not assigned to posts or Reels.")
-
-    report.note("Article dashboard metrics use the selected report dates and selected articles. Google search clicks and "
-                "Google search impressions come from Search Console; article views and landing-session outcomes come from GA4. "
-                "Views include repeat views and all traffic sources. Revenue includes its currency. A dash means unavailable "
-                "or ambiguous reporting properties; zero means reported zero. Landing-session purchases are not canonical Shopify orders.")
+            "Organic media views": post_total(meta_dashboard, (FB_VIEW,))}])
+        report.note("Facebook totals use one organic lifetime observation through the report end per post "
+                    "published during the UTC period. Missing non-ad segments prevent a complete total.")
+    report.note("Article views and landing sessions are limited to organic GA4 session channels. "
+                "Google organic impressions and clicks come from Search Console.")
     report.table("Google Search Console article performance", search)
     if terms:
         report.table("Google Search queries by article", queries)
@@ -499,30 +485,24 @@ def add_content(report, route, catalog, campaign, params, terms=False):
     from frontend.organic_outcomes import LIMITATION
     report.table("Organic Facebook visibility and engagement", organic_metrics)
     report.table("Organic post attribution diagnostics", organic_diagnostics)
-    report.table("Organic destination website outcomes (daily)", organic_outcomes)
     report.note(LIMITATION)
     report.note("Successful reminder signups are unavailable until a successful-submit event is verified. "
                 "No historical traffic has been assigned to an untagged post. Empty GA4 rows do not establish zero activity.")
     report.table("Facebook content visibility", facebook)
     fb_run = next((r for r in catalog.get("sources", []) if r["source"] == "facebook_insights"), {})
-    fb_fields = ("reach", "impressions", "organic_distribution", "post_media_view", "post_total_media_view_unique", "reactions", "comments", "shares", "post_clicks", "link_clicks", "outbound_clicks")
+    fb_fields = (FB_VIEW,)
     report.table("Facebook Organic channel coverage", [{
         "channel": "Facebook Organic Content", "data_source": "Facebook Graph API post observations",
         "state": "available" if any(r.get(k) is not None for r in facebook for k in fb_fields) else "unavailable", "last_successful_sync": fb_run.get("last_success_at"),
         "available_metrics": [k for k in fb_fields if any(r.get(k) is not None for r in facebook)],
         "unavailable_metrics": [k for k in fb_fields if not any(r.get(k) is not None for r in facebook)],
-        "attribution_limitations": "Lifetime content observations, not website traffic attribution or proof of organic-only distribution. See per-post permissions and UTMs.",
+        "attribution_limitations": "Only the non-ad segment of lifetime media views qualifies. Other post totals are excluded.",
         "tracking_or_permission_errors": fb_run.get("message"),
     }])
     report.table("Facebook reel and video performance", reels)
     report.table("Facebook lifetime interval changes", intervals)
-    report.note("Facebook interval changes compare observations for the same API version. Decreases may be corrections. "
-                "Intervals do not establish exact daily performance. Unique viewers are neither Page reach nor additive. "
-                "Reach, impressions, and paid or organic reach are unavailable from this import. "
-                "Check Meta Business Suite for account-visible reach and impressions. "
-                "Meta link clicks count only an explicit click category and do not establish outbound site visits.")
-    report.note("Video-node watch times are in milliseconds. A video-node lifetime value is a separate observation "
-                "from a Reel watch-time total for selected Business Dashboard dates.")
+    report.note("Organic view changes compare observations for the same API version. "
+                "Decreases may be corrections. Unique reach is unavailable.")
     report.table("Content data coverage", coverage_rows)
     report.table("Content visibility diagnostics", diagnostics)
     totals = []
@@ -535,14 +515,11 @@ def add_content(report, route, catalog, campaign, params, terms=False):
             for metric in GA_LABELS.keys() - {"activeUsers", "newUsers", "engagementRate"}:
                 column = f"metric_{metric}"
                 if any(column in row for row in rows):
-                    total[column] = sum(row.get(column, 0) for row in rows)
+                    total[column] = sum(row[column] for row in rows) if all(row.get(column) is not None for row in rows) else None
         elif kind == "gsc_page":
-            impressions = sum(row["metric_impressions"] for row in rows)
-            clicks = sum(row["metric_clicks"] for row in rows)
-            position = sum(row["metric_position"] * row["metric_impressions"] for row in rows)
-            total.update(metric_clicks=clicks, metric_impressions=impressions,
-                         metric_ctr=clicks / impressions if impressions else None,
-                         metric_position=position / impressions if impressions else None)
+            search_values = search_totals([{"metrics": {field: row.get(f"metric_{field}")
+                                            for field in ("clicks", "impressions", "position")}} for row in rows])
+            total.update({f"metric_{field}": value for field, value in search_values.items()})
         else:
             continue
         totals.append(total)
@@ -570,7 +547,6 @@ def add_content(report, route, catalog, campaign, params, terms=False):
             ads.extend({"content_campaign": slug, **row} for row in links["ads"])
     report.table("Linked Shopify products", products)
     report.table("Linked Google Ads campaigns", ads)
-    report.table("Facebook post tagged landing sessions", post_landing)
     return facebook_snapshots
 
 
@@ -580,14 +556,11 @@ def add_facebook_analytics(report, route, params, snapshots, campaign):
     except APIError as exc:
         report.note(f"Facebook Page and manual analytics unavailable. {exc}")
         return
-    if campaign:
-        data = {**data, "manual": [row for row in data["manual"] if not row.get("item_id") or row["item_id"] in snapshots]}
+    data = organic_page(data)
     rows = page_rows(data, params["start"], params["end"])
-    report.note("Facebook Page visibility covers the Page across content campaigns. API daily metrics use Meta "
-                "reporting boundaries. Follower totals are point observations. Unique counts and overlapping "
-                "Page, post, and reel metrics are shown separately.")
-    report.table("Facebook Page Visibility", [row for row in rows if row["metric"] not in AUDIENCE])
-    report.table("Facebook Audience Growth", [row for row in rows if row["metric"] in AUDIENCE])
+    report.note("Organic Page video views cover the Page across content campaigns. "
+                "They are separate from post media views and manual Page observations.")
+    report.table("Facebook Page Visibility", rows)
     report.table("Manual Analytics Observations", manual_rows(data, rows, snapshots))
     report.table("Facebook Data Availability and API Limitations", availability_rows(data, rows))
 

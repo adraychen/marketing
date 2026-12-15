@@ -231,7 +231,20 @@ def summary(org, start, end):
     result = {"policy": POLICY, "attribution_model": ATTRIBUTION, "orders": [], "ga4": [], "coverage": [], "latest_runs": []}
     with database() as cur:
         cur.execute("select id,source,external_id,data,published_at from marketing_content_items where organization_id=%s and source in ('facebook','instagram','shopify')", (org,))
-        owned = owned_tags(cur.fetchall())
+        items = cur.fetchall()
+        # A published link can also be used in a promoted creative. Disqualify
+        # the exact tuple in both attribution paths, even for older resources.
+        ad_links = []
+        cur.execute("select to_regclass('marketing_meta_ads_resources') as resources")
+        if cur.fetchone()["resources"]:
+            from backend.campaign_evaluation import destinations
+            cur.execute("""select kind, data from marketing_meta_ads_resources
+                           where organization_id=%s and kind in ('ads','adsets','campaigns')""", (org,))
+            resources = {"ads": [], "adsets": [], "campaigns": []}
+            for resource in cur.fetchall():
+                resources[resource["kind"]].append(resource["data"])
+            ad_links = destinations(resources, [], "")
+        owned = owned_tags(items, ad_links)
         cur.execute("select * from marketing_commerce_coverage where organization_id=%s order by source,account", (org,))
         result["coverage"] = cur.fetchall()
         cur.execute("""select distinct on (source) source,status,records,message,finished_at

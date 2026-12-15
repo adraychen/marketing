@@ -1,5 +1,9 @@
 # Organic post measurement
 
+> Historical investigation. The [current organic policy](ORGANIC_DASHBOARD.md)
+> supersedes these earlier display rules. Unsplit Facebook totals and all-source
+> article results remain diagnostic evidence only.
+
 ## Findings, November 17, 2026
 
 The previous GA4 content job iterated Shopify blog articles only. A Facebook link to `/pages/black-friday-watches` therefore had no destination reporting. The new content job queries discovered first-party Facebook destinations with the existing GA4 credentials, stores daily rows in the existing tenant-scoped table, and replaces fully fetched windows on repeated sync. Identical destinations are queried once per run. Rows attached to different posts are shared page context, never additive post conversions.

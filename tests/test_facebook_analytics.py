@@ -77,15 +77,19 @@ def test_full_period_only_and_manual_discrepancy_are_exported(monkeypatch):
     manual = manual_rows(data, rows, {})
     assert manual[0]["api_value"] == 14 and manual[0]["manual_minus_api"] == 1
     assert manual[1]["api_value"] is None
+    data["page"].extend([daily("page_video_views_organic", first, 3), daily("page_video_views_organic", last, 5)])
+    data["manual"].append(observation(metric="page_video_views_organic", value=9))
     monkeypatch.setattr(reports, "call", lambda *args, **kwargs: data)
     report = reports.Report()
     report.table("Google Ads overview", [{"spend": 10}])
     reports.add_facebook_analytics(report, "/content", {"start": first, "end": last}, {}, "")
     markdown, extension, _ = report.export()
     assert extension == "md"
-    for label in (b"Google Ads overview", b"Facebook Page Visibility", b"Facebook Audience Growth",
+    for label in (b"Google Ads overview", b"Facebook Page Visibility", b"page_video_views_organic",
                   b"Manual Analytics Observations", b"Manual / Facebook Business Dashboard", b"manual_minus_api"):
         assert label in markdown
+    for mixed in (b"page_media_view", b"Facebook Audience Growth", b"net_follows", b"followers_count"):
+        assert mixed not in markdown
 
 
 def test_manual_input_validates_scope_period_and_signed_net():
@@ -135,15 +139,15 @@ from streamlit import session_state
 edit_manual("/content/facebook", session_state["test_data"], [], "2026-11-01", "2026-11-09")
 """
     manual = [{"id": "observation", "content_title": None, "page_id": "page", "item_id": None,
-               "metric": "followers_count", "value": 4, "basis": "point",
+               "metric": "page_organic_views", "value": 4, "basis": "period",
                "period_start": "2026-11-09", "period_end": "2026-11-09",
                "observed_day": "2026-11-09"}] if saved else []
     app = AppTest.from_string(script)
     app.session_state["test_data"] = {"can_edit": True, "pages": ["page"], "manual": manual}
     app.run()
     assert not app.exception
-    assert next(widget for widget in app.selectbox if widget.label == "Scope").value is None
+    assert next(widget for widget in app.selectbox if widget.label == "Metric").value == "page_video_views_organic"
     if saved:
         app.selectbox[0].set_value("observation").run()
         assert not app.exception
-        assert next(widget for widget in app.selectbox if widget.label == "Scope").value is None
+        assert next(widget for widget in app.selectbox if widget.label == "Metric").value == "page_organic_views"

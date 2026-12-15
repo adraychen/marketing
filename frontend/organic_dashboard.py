@@ -53,7 +53,7 @@ def show(base, analysis=False, org_id=None):
     from frontend.performance import enrich, review, cohort
     st.title("Content performance" if analysis else "Organic Marketing")
     if analysis:
-        st.info("Facebook totals may include paid delivery. Instagram media views are organic. Website results use the selected dates.")
+        st.info("Only verified organic figures enter these comparisons. Website results use the selected dates.")
     platform = st.radio("Content platform" if analysis else "Organic platform", ["All Organic", *PLATFORMS],
                         format_func=lambda v: "All platforms" if analysis and v == "All Organic" else v,
                         horizontal=True, key=f"organic-platform:{base}")
@@ -103,9 +103,9 @@ def show(base, analysis=False, org_id=None):
                         errors[f"Comparison for {item['title']}"] = str(exc)
                     continue
                 for key, value in response.items():
-                    if key in {"daily", "tagged_landing", "snapshots"}:
+                    if key in {"daily", "snapshots"}:
                         merged[key] = merged.get(key, []) + value
-                    elif first == start:
+                    elif first == start and key != "tagged_landing":
                         merged[key] = value
             if item["id"] not in errors:
                 details[item["id"]] = merged
@@ -127,7 +127,7 @@ def show(base, analysis=False, org_id=None):
             platform_metrics[name] = values
             fb = name == "Facebook"
             visibility = "Facebook organic 3-second video views" if fb else "Google organic search impressions"
-            sessions = "Facebook uniquely tagged landing sessions" if fb else "Organic article landing sessions"
+            sessions = "Organic article landing sessions"
             value = lambda label: total(values.get(label, {}), start, end)
             count = published(items, catalog["sources"], name, start, end)
             row = {"Platform": name, "Content published": count, "Views / Impressions": value(visibility),
@@ -135,8 +135,8 @@ def show(base, analysis=False, org_id=None):
                    "Reach": None, "Engagements": value("Organic article engaged sessions"),
                    "Engagement definition": "GA4 organic engaged landing sessions" if name == "Shopify Blog" else "Period interactions unavailable",
                    "Engagement rate": engagement_rate(values, start, end),
-                   "Link clicks": value("Google organic search clicks"), "Website sessions": value(sessions),
-                   "Conversions": value("GA4 purchases · Facebook unique tags"),
+                   "Link clicks": value("Google organic search clicks"), "Website sessions": value(sessions) if name == "Shopify Blog" else None,
+                   "Conversions": None,
                    "Data status": "Error" if any(i["id"] in errors for i in subset) or fb and "Facebook Page" in errors
                    else "Partial" if count is not None or any(value(k) is not None for k in values) else "Unavailable"}
             if name == "Instagram" and (end-start).days < 30:
@@ -155,6 +155,7 @@ def show(base, analysis=False, org_id=None):
                             "Visibility definition": "Account organic views" if organic.get("Views") is not None else "No separate account organic views"})
                 if any(v is not None for v in organic.values()):
                     row["Data status"] = "Partial"
+            row["Performance scope"] = "Organic only"
             attach(row, commerce)
             platform_rows.append(row)
         # Never combine different visibility definitions or overlapping attribution scopes.
@@ -167,15 +168,14 @@ def show(base, analysis=False, org_id=None):
             contributing = [r["Platform"] for r in platform_rows if r[field] is not None]
             scope = ", ".join(contributing) or "No reported data"
             delta = None
-            if len(contributing) == 1 and field in {"Views / Impressions", "Engagements", "Link clicks", "Website sessions", "Conversions"}:
+            if len(contributing) == 1:
                 name = contributing[0]
-                metric = {"Views / Impressions": "Facebook organic 3-second video views" if name == "Facebook" else "Google organic search impressions",
-                          "Link clicks": "Google organic search clicks",
-                          "Engagements": "Organic article engaged sessions",
-                          "Website sessions": "Facebook uniquely tagged landing sessions" if name == "Facebook" else "Organic article landing sessions",
-                          "Conversions": "GA4 purchases · Facebook unique tags"}[field]
-                series = platform_metrics[name].get(metric, {})
-                if (len(scoped_items(items, name)) == 1 or metric.startswith("Facebook organic")) and not (field in ("Website sessions", "Conversions") and platform_rows[platforms.index(name)].get("Tagged sessions") is not None):
+                metric = {"Views / Impressions": "Facebook organic 3-second video views"} if name == "Facebook" else {
+                    "Views / Impressions": "Google organic search impressions", "Link clicks": "Google organic search clicks",
+                    "Engagements": "Organic article engaged sessions", "Website sessions": "Organic article landing sessions"
+                } if name == "Shopify Blog" else {}
+                if field in metric and (name == "Facebook" or len(scoped_items(items, name)) == 1):
+                    series = platform_metrics[name].get(metric[field], {})
                     delta = comparable(series, series, start, end, prior_start, prior_end)
             if not reported:
                 continue
@@ -198,7 +198,6 @@ def show(base, analysis=False, org_id=None):
                             format_func=lambda key: "All content" if key is None else f"{lookup[key]['title']} · {key}")
     selected_items = scoped_items(content_items, platform, selected)
     values = metrics(selected_items, details, page if selected is None and platform in ("All Organic", "Facebook") else None)
-    values = {k: v for k, v in values.items() if "all traffic" not in k and "all article" not in k and "Page-wide" not in k}
     mode = st.radio("Content performance basis", ("Lifetime Performance", "Selected Period Performance"),
                     index=0, horizontal=True, key=f"organic-basis:{base}")
     latest = False
@@ -217,11 +216,10 @@ def show(base, analysis=False, org_id=None):
     if analysis:
         goals = {"Awareness": ("Views / Impressions", "Test a stronger opening or cover"),
                  "Engagement": ("Total engagements per 1,000 views", "Test a question in the caption"),
-                 "Sharing": ("Shares per 1,000 views", "Test a useful product comparison"),
-                 "Retention": ("Reel average watch time (seconds)", "Show the product earlier"),
                  "Traffic": ("Website sessions", "Test a clearer tagged link"),
                  "Sales": ("Purchases / sessions %", "Test the landing page offer")}
         goal = st.radio("Content goal", list(goals), horizontal=True)
+        st.caption("Sharing and watch time are excluded because the imports lack an organic breakdown.")
         metric, test = goals[goal]
         peers = measured(content_items) if selected else rows
         ranked = review([enrich(r, end) for r in peers], metric, cohort, test)
@@ -230,8 +228,8 @@ def show(base, analysis=False, org_id=None):
     if mode == "Lifetime Performance" and platform not in ("Shopify Blog", "Reddit"):
         st.caption(("Social metrics show the latest observation per post, including later refreshes. " if latest else
                     f"Social metrics show the last observation per post through {end}. ") +
-                   "Facebook views and interactions may include paid delivery. Organic views are a subset. "
-                   "Instagram media views are organic. See Metric notes for missing figures.")
+                   "Only verified organic figures are shown. Facebook views require a non-ad breakdown. "
+                   "See Metric notes for excluded or missing figures.")
     elif platform not in ("Shopify Blog", "Reddit"):
         st.caption("Per-post social activity for these dates is unavailable. Choose Lifetime Performance to see observations.")
     st.caption("Website results use the selected dates in each source’s time zone. GA4 purchases and Shopify orders "
@@ -265,9 +263,6 @@ def show(base, analysis=False, org_id=None):
                 current["lifetime_as_of"] = rows[0].get("Observed at (UTC)") if rows else None
             if lookup[selected]["source"] == "instagram":
                 table(measured([lookup[selected]]), download_name=f"instagram-detail-{selected}-{mode}-{end}{suffix}.csv")
-                observed = max(lifetime_observations(data, end, latest), key=lambda r: str(r["observed_at"]), default={})
-                table([{"Metric": k, "Availability": v} for k, v in observed.get("metrics", {}).get("availability", {}).items()],
-                      download_name=f"instagram-availability-{selected}-{end}.csv")
             else:
                 (show_article if lookup[selected]["source"] == "shopify" else show_facebook)(lookup[selected], current)
     if platform == "Instagram" and not analysis:
@@ -275,11 +270,11 @@ def show(base, analysis=False, org_id=None):
         raw = st.session_state.get("reposts:" + route)
         if isinstance(raw, bytes):
             st.subheader("Reposts · manual evidence")
-            table(register(raw, start, end), download_name=f"reposts-{start}-{end}.csv")
+            st.caption("Repost counts have no verified organic breakdown. The register lists publications only.")
+            table([{k: r[k] for k in ("Repost", "Date")} for r in register(raw, start, end)], download_name=f"reposts-{start}-{end}.csv")
     if values and not analysis:
         st.subheader("Performance Over Time")
-        chart_metrics = [(k, v) for k, v in values.items() if any(v.get(d) is not None for d in days(prior_start, end))
-                         and "all traffic" not in k and "all article" not in k]
+        chart_metrics = [(k, v) for k, v in values.items() if any(v.get(d) is not None for d in days(prior_start, end))]
         for offset in range(0, len(chart_metrics), 2):
             for col, (label, series) in zip(st.columns(2), chart_metrics[offset:offset + 2]):
                 with col:
@@ -314,4 +309,4 @@ def show(base, analysis=False, org_id=None):
             tool_source = platform
             if platform == "All Organic":
                 tool_source = st.radio("Content tools platform", ["Facebook", "Shopify Blog"], horizontal=True)
-            show_content_marketing(base, PLATFORMS[tool_source], dates=(start, end))
+            show_content_marketing(base, PLATFORMS[tool_source], dates=(start, end), latest=latest)

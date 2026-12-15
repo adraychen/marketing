@@ -82,6 +82,11 @@ def report_rows(rows, owned, zone="UTC"):
                   "content": raw["content"], "term": raw["term"]}
         registry = owned if all(raw[k] == origin[k] for k in ("source", "medium", "campaign")) else {}
         observed = datetime.combine(row["day"], datetime.min.time(), ZoneInfo(zone))
-        result.append({**row, **row["metrics"], **classify(origin, registry, occurred_at=observed), "original_utm": raw,
+        attribution = classify(origin, registry, occurred_at=observed)
+        conflicting = any(raw[k] not in (None, "", "(not set)", origin[k]) for k in ("source", "medium", "campaign"))
+        if conflicting and attribution["attribution_scope"] == "paid":
+            attribution.update(channel="Direct / Unknown", attribution_scope="unknown",
+                               classification_reason="Session and manual tags disagree")
+        result.append({**row, **row["metrics"], **attribution, "original_utm": raw,
                        "measurement_source": "GA4 session attribution; not Shopify orders"})
     return result

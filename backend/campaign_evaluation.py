@@ -2,6 +2,7 @@
 from collections import defaultdict
 from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit, unquote
+from backend.organic_links import PAID_MEDIA
 from backend.meta_purchase_metrics import PURCHASE_NOTE, purchase_totals
 
 STAGES = (
@@ -101,6 +102,8 @@ def destinations(data, catalog, storefront):
     output = []
     for ad in data['ads']:
         creative = ad.get('creative') or {}
+        if not isinstance(creative, dict):
+            creative = {}
         for url in urls(creative) or ['']:
             issues = []
             values = parse_qs(split_url(url).query, keep_blank_values=True)
@@ -117,7 +120,7 @@ def destinations(data, catalog, storefront):
                 candidates = values.get('utm_' + key, [])
                 value = candidates[0] if len(candidates) == 1 else ''
                 for macro, replacement in replacements.items():
-                    value = value.replace('{{' + macro + '}}', replacement or '')
+                    value = value.replace('{{' + macro + '}}', str(replacement or ''))
                 if '{{' in value:
                     issues.append('Unresolved dynamic UTM: ' + key)
                     value = ''
@@ -126,6 +129,11 @@ def destinations(data, catalog, storefront):
                 issues.append('Missing source, medium, or campaign UTM; campaign attribution unavailable')
             if any(utm[k] != utm[k].strip().lower() for k in ('source', 'medium')):
                 issues.append('Source/medium case or whitespace differs from normalized naming; exact matching retained')
+            paid = (utm["medium"].strip().lower() in PAID_MEDIA
+                    and utm["source"].strip().lower() in {"facebook", "fb", "instagram", "ig", "meta"}
+                    and utm["campaign"].strip().lower() != "okoo_organic")
+            if not paid:
+                issues.append("Paid attribution requires a Meta source and an explicit paid medium without conflicting organic tags.")
             parsed = split_url(url)
             handle = product_handle(url)
             product = products.get(handle) if parsed.hostname == origin and parsed.scheme == 'https' else None
@@ -136,7 +144,7 @@ def destinations(data, catalog, storefront):
             output.append({'campaign_id': ad.get('campaign_id'), 'ad_id': ad['id'], 'destination': url,
                            'product_id': product['id'] if product else None, 'product': product.get('title') if product else None,
                            'handle': handle, 'utm': utm, 'issues': issues,
-                           'matchable': bool(all(utm[k] for k in ('source', 'medium', 'campaign')) and not any('Conflicting' in i for i in issues))})
+                           'matchable': bool(paid and all(utm[k] for k in ('source', 'medium', 'campaign')) and not any('Conflicting' in i for i in issues))})
     return output
 
 
@@ -226,8 +234,6 @@ def evaluate(data, previous, commerce, extra, status, start, end, storefront):
         issues = sorted({i for r in my_links for i in r['issues']})
         if len({(r['utm']['source'], r['utm']['medium']) for r in my_links if r['matchable']}) > 1:
             issues.append('Multiple source/medium names in this campaign; verify intentional placement naming. Exact values are retained.')
-        if any(r['utm']['medium'] and r['utm']['medium'] not in {'cpc', 'ppc', 'paid_social', 'paid', 'social_paid'} for r in my_links):
-            issues.append('Nonstandard paid medium in campaign links; check naming. These sources are retained, not automatically excluded.')
         if any(len(owners.get(key_for(r['utm']), set())) > 1 for r in my_links):
             issues.append('UTM tuple shared across campaigns; ambiguous outcomes are not allocated')
         if not keys:
@@ -251,7 +257,7 @@ def evaluate(data, previous, commerce, extra, status, start, end, storefront):
                 continue
             # Exact UTM tuple and product landing path, not a substring/name guess.
             # Optional hostname evidence must agree when supplied by a future importer.
-            matching = [l for l in my_links if l['product_id'] and key_for(l['utm']) == key_for(row)
+            matching = [l for l in my_links if l['matchable'] and l['product_id'] and key_for(l['utm']) == key_for(row)
                         and (not row.get('host') or row['host'] == split_url(l['destination']).hostname)
                         and product_handle(row['landing_page']) == l['handle']]
             if not matching:
@@ -260,15 +266,17 @@ def evaluate(data, previous, commerce, extra, status, start, end, storefront):
             bucket = grouped.setdefault(product['product_id'], {'product_id': product['product_id'], 'product': product['product'],
                 'source': 'GA4 product-landing sessions', 'currency': ga_snap['data']['currency'], **{k: 0 for k in GA_METRICS}})
             for metric in GA_METRICS:
-                bucket[metric] += row['metrics'][metric]
+                value = row['metrics'].get(metric)
+                bucket[metric] = bucket[metric] + value if value is not None and bucket[metric] is not None else None
         products.extend(grouped.values())
         ga_campaign = [r for r in commerce.get('ga4', []) if key_for(r) in keys]
         ga_coverage = [r for r in commerce.get('coverage', []) if r['source'] == 'ga4_store' and r['complete']]
         ga_ready = len(ga_coverage) == 1 and bool(keys)
-        ga_purchases = sum(float(r['ga4_purchases']) for r in ga_campaign) if ga_ready else None
+        ga_purchases = (sum(float(r['ga4_purchases']) for r in ga_campaign)
+                        if ga_ready and ga_campaign and all(r.get('ga4_purchases') is not None for r in ga_campaign) else None)
         shop_ready = order_ready and bool(keys) and not extra.get('warnings')
-        shop_purchases = len(mapped_orders) if shop_ready else None
-        shop_currency_ok = shop_ready and order_coverage[0]['currency'] == currency and all(o['currency'] == currency for o in mapped_orders)
+        shop_purchases = len(mapped_orders) if shop_ready and mapped_orders else None
+        shop_currency_ok = shop_purchases is not None and order_coverage[0]['currency'] == currency and all(o['currency'] == currency for o in mapped_orders)
         revenue = float(sum(money(o['amount']) for o in mapped_orders)) if shop_currency_ok else None
         aligned = shop_currency_ok and order_coverage[0]['timezone'] == zone
         model = next((m['data'] for m in extra.get('cost_models', []) if m['account_id'] == account.get('account_id') and m['campaign_id'] == cid), None)

@@ -14,7 +14,7 @@ def load(base, start, end):
 
 def analysis_key(base, start, end, campaign):
     fingerprint = hashlib.sha256(json.dumps(campaign, sort_keys=True, default=str).encode()).hexdigest()
-    return f"campaign-ai:{base}:{start}:{end}:{fingerprint}"
+    return f"campaign-ai-v2:{base}:{start}:{end}:{fingerprint}"
 
 
 def add_report(report, evidence, selected, base='', include_ai=False):

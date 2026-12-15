@@ -10,7 +10,7 @@ VIDEO_FIELDS = ("total_video_views", "total_video_view_total_time", "total_video
                 "total_video_retention_graph", "total_video_60s_excludes_shorter_views")
 POST_FIELDS = ("post_media_view", "post_media_view_organic", "post_total_media_view_unique", "post_clicks",
                "reactions", "comments", "shares", "link_clicks")
-CUMULATIVE_FIELDS = ("post_media_view", "post_clicks", "total_video_views", "total_video_view_total_time")
+CUMULATIVE_FIELDS = ("post_media_view_organic", "post_media_view", "post_clicks", "total_video_views", "total_video_view_total_time")
 
 
 def source_status(run):
@@ -29,9 +29,14 @@ def facebook_kind(item, metadata):
 def search_totals(rows):
     if not rows:
         return {key: None for key in ("impressions", "clicks", "ctr", "position")}
-    impressions = sum(row["metrics"]["impressions"] for row in rows)
-    clicks = sum(row["metrics"]["clicks"] for row in rows)
-    weighted = sum(row["metrics"]["position"] * row["metrics"]["impressions"] for row in rows)
+    def total(field):
+        values = [row["metrics"].get(field) for row in rows]
+        return sum(values) if None not in values else None
+
+    impressions, clicks = total("impressions"), total("clicks")
+    weighted = None
+    if impressions and all(row["metrics"].get("position") is not None for row in rows):
+        weighted = sum(row["metrics"]["position"] * row["metrics"]["impressions"] for row in rows)
     return {"impressions": impressions, "clicks": clicks, "ctr": ratio(clicks, impressions),
             "position": ratio(weighted, impressions)}
 
@@ -43,7 +48,8 @@ def search_queries(rows):
             queries[row["source_account"], row["segment"]].append(row)
     return sorted(
         ({"property": source, "query": query, **search_totals(entries)} for (source, query), entries in queries.items()),
-        key=lambda row: (-row["clicks"], -row["impressions"], row["query"]),
+        key=lambda row: (row["clicks"] is None, -(row["clicks"] or 0),
+                         row["impressions"] is None, -(row["impressions"] or 0), row["query"]),
     )
 
 
@@ -90,6 +96,7 @@ def prepublication_rows(item, rows):
 
 
 def facebook_latest(snapshots, kind):
+    """Decode original counters for diagnostics only. Do not derive performance from them."""
     latest = max(snapshots, key=lambda row: row["observed_at"], default=None)
     metrics = latest["metrics"] if latest else {}
     states = metrics.get("availability", {})
@@ -121,10 +128,6 @@ def facebook_latest(snapshots, kind):
                   if type(value) in (int, float) and isfinite(value) and value >= 0} if isinstance(clicks, dict) else {}
     for metric, label in (("link_clicks", "link click"), ("outbound_clicks", "outbound click")):
         values[metric] = categories.get(label + "s", categories.get(label))
-    engagement = [values[key] for key in ("reactions", "comments", "shares")]
-    views = values["post_media_view"]
-    engagement_rate = ratio(sum(engagement), views) if all(isinstance(value, (int, float)) for value in engagement) \
-        and isinstance(views, (int, float)) else None
     availability = {
         key: states.get(key, "Reported") if values[key] is not None else states.get(key, "Availability not recorded")
         for key in fields
@@ -140,7 +143,7 @@ def facebook_latest(snapshots, kind):
         availability = {key: "No snapshot in selected range" for key in fields}
     return {"observed_at": latest["observed_at"] if latest else None,
             "api_version": latest.get("api_version") if latest else None, "period": "lifetime",
-            **values, "interactions_per_media_view": engagement_rate, "availability": availability}
+            **values, "availability": availability}
 
 
 def facebook_changes(snapshots):
@@ -151,7 +154,7 @@ def facebook_changes(snapshots):
             value = row["metrics"].get(metric)
             if not isinstance(value, (int, float)) or isinstance(value, bool):
                 continue
-            key = (row["api_version"], metric)
+            key = (row.get("api_version"), metric)
             if key in previous:
                 before, old_value = previous[key]
                 corrected = value < old_value

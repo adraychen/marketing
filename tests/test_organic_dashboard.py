@@ -44,19 +44,19 @@ def test_lifetime_default_as_of_values_and_csv_match_without_zero_filling():
     def snapshot(day, **values):
         return {"observed_at": day + "T20:00:00Z", "observed_day": day, "api_version": "v26.0", "metrics": values}
     data = {
-        "photo": {"lifetime_snapshots": [snapshot("2026-11-01", post_media_view=41,
+        "photo": {"lifetime_snapshots": [snapshot("2026-11-01", post_media_view=100, post_media_view_organic=41,
                     post_total_media_view_unique=13, reactions=2, post_clicks_by_type={"photo view": 1})]},
-        "post": {"lifetime_snapshots": [snapshot("2026-11-10", post_media_view=0, reactions=1,
+        "post": {"lifetime_snapshots": [snapshot("2026-11-10", post_media_view=9, post_media_view_organic=0, reactions=1,
                     fb_reels_total_plays=91, post_video_view_time=342804, post_video_avg_time_watched=5041,
-                    post_clicks_by_type={"link clicks": 0}), snapshot("2026-11-12", post_media_view=999)]}}
+                    post_clicks_by_type={"link clicks": 0}), snapshot("2026-11-12", post_media_view_organic=999)]}}
     rows = content_rows([photo, reel], data, START, END, {})
     assert rows[0]["Views / Impressions"] == 41  # Before start but valid as of end.
     assert rows[0]["Link clicks"] is None  # Photo views are not link clicks.
     assert rows[1]["Views / Impressions"] == 0  # No future observation or zero replacement.
-    assert rows[1]["Reel plays"] == 91
-    assert rows[1]["Reel watch time (seconds)"] == 342.804
-    assert rows[1]["Reel average watch time (seconds)"] == 5.041
-    assert rows[1]["Link clicks"] == 0
+    assert rows[1]["Reel plays"] is None
+    assert rows[1]["Reel watch time (seconds)"] is None
+    assert rows[1]["Reel average watch time (seconds)"] is None
+    assert rows[1]["Link clicks"] is None
     assert rows[1]["Total engagements"] is None
     with patch("frontend.views.st") as mocked:
         table(rows, "lifetime.csv")
@@ -82,7 +82,7 @@ def test_paid_and_all_source_sessions_do_not_enter_organic_sessions():
     rows.append(row("ga4_landing", sessions=1000, ecommercePurchases=5))
     values = metrics([BLOG], {"article": {"daily": rows}})
     assert total(values["Organic article landing sessions"], START, END) == 4
-    assert total(values["Article landing sessions · all traffic"], START, END) == 1000
+    assert not any("all traffic" in label for label in values)
     assert engagement_rate(values, START, END) == .5
 
 
@@ -93,11 +93,11 @@ def test_multiple_properties_and_missing_fields_do_not_create_totals():
     assert total({}, START, END) is None
 
 
-def test_unique_tagged_sessions_are_deduplicated_by_landing_identity():
+def test_legacy_landing_rows_without_session_provenance_stay_excluded():
     tagged = {**row("tagged", sessions=2, ecommercePurchases=0), "item_id": "article"}
     values = metrics([POST, {**POST, "id": "other"}], {
         "post": {"tagged_landing": [tagged]}, "other": {"tagged_landing": [tagged]}})
-    assert total(values["Facebook uniquely tagged landing sessions"], START, END) == 2
+    assert not values
 
 
 def test_comparison_requires_full_dates_and_nonzero_baseline():
@@ -116,7 +116,7 @@ def test_chart_alignment_preserves_original_dates_and_gaps():
     assert fig.data[0].connectgaps is False
 
 
-def test_page_organic_views_exclude_paid_and_total_views_and_keep_net_follows():
+def test_page_organic_views_exclude_paid_totals_and_unpartitioned_net_follows():
     def page_row(metric, value):
         return {"page_id": "page", "metric": metric, "day": "2026-11-10", "basis": "day", "value": value,
                 "api_version": "v26.0", "reporting_offset": "-08:00", "collected_at": "2026-11-11T00:00:00Z"}
@@ -125,7 +125,7 @@ def test_page_organic_views_exclude_paid_and_total_views_and_keep_net_follows():
                      page_row("page_daily_unfollows_unique", 3)]}
     result = metrics([POST], {}, page)
     assert total(result["Facebook organic 3-second video views"], START, END) == 7
-    assert total(result["Facebook net follows · Page-wide"], START, END) == -1
+    assert "Facebook net follows · Page-wide" not in result
     assert not any("paid" in k or "media" in k for k in result)
 
 

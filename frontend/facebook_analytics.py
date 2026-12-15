@@ -3,6 +3,7 @@ from datetime import date, timedelta
 
 import streamlit as st
 
+from backend.organic_scope import PAGE_ORGANIC, organic_page
 from backend.facebook_analytics import AUDIENCE, CONTENT_MANUAL, PAGE_MANUAL, PAGE_METRICS
 from frontend.client import APIError, call
 from frontend.views import table
@@ -102,13 +103,15 @@ def availability_rows(data, rows):
          "available_in_selected_dates": (page, metric) in available, "manual_entry": True,
          "collected_at": statuses.get((page, metric), {}).get("collected_at")}
         for page in data["pages"] for metric, (label, _) in PAGE_MANUAL.items()
+        if metric in PAGE_ORGANIC | {"page_organic_views"}
     ]
 
 
 def edit_manual(route, data, items, start, end):
     if not data["can_edit"] or not data["pages"]:
         return
-    saved = {row["id"]: row for row in data["manual"]}
+    saved = {row["id"]: row for row in data["manual"] if not row.get("item_id")
+             and row["metric"] in PAGE_ORGANIC | {"page_organic_views"}}
     selected = st.selectbox("Manual observation", [None, *saved], format_func=lambda key: "New observation" if key is None
                             else f"{saved[key]['content_title'] or 'Page'} · {saved[key]['metric']} · {saved[key]['period_end']}")
     row = saved.get(selected, {})
@@ -121,35 +124,26 @@ def edit_manual(route, data, items, start, end):
     page_id = row.get("page_id")
     page = st.selectbox("Facebook Page", pages, index=pages.index(page_id) if page_id in pages else 0,
                         key=prefix + "-page")
-    posts = {item["id"]: item["title"] for item in items
-             if item["source"] == "facebook" and item.get("source_account") == page}
-    options = [None, *posts]
-    item_id = row.get("item_id")
-    item = st.selectbox("Scope", options, index=options.index(item_id) if item_id in options else 0,
-                        format_func=lambda key: posts[key] if key else "Facebook Page", key=prefix + "-scope")
-    metrics = CONTENT_MANUAL if item else PAGE_MANUAL
+    metrics = {key: PAGE_MANUAL[key] for key in ("page_video_views_organic", "page_organic_views")}
     names = list(metrics)
     metric = st.selectbox("Metric", names, index=names.index(row["metric"]) if row.get("metric") in metrics else 0,
                           format_func=lambda key: metrics[key][0], key=prefix + "-metric")
-    basis_options = ["period", "lifetime"] if item else ["point"] if metric == "followers_count" else ["period"]
-    basis = st.selectbox("Observation basis", basis_options,
-                         index=basis_options.index(row["basis"]) if row.get("basis") in basis_options else 0,
-                         key=prefix + "-basis")
-    with st.form(prefix + metric + basis):
-        unit = metrics[metric][1]
-        factor = 1000 if unit == "milliseconds" else 1
-        value = st.number_input(f"Value ({'seconds' if factor == 1000 else unit})",
-                                value=float(row["value"]) / factor if row.get("metric") == metric else 0.0)
+    with st.form(prefix + metric):
+        value = st.number_input(f"Value ({metrics[metric][1]})", min_value=0.0,
+                                value=float(row["value"]) if row.get("metric") == metric else None)
         observed = st.date_input("Observation date", date.fromisoformat(row["observed_day"]) if row else date.today())
-        first = st.date_input("Period start", date.fromisoformat(row.get("period_start", start))) if basis == "period" else observed
-        last = st.date_input("Period end", date.fromisoformat(row.get("period_end", end))) if basis == "period" else observed
+        first = st.date_input("Period start", date.fromisoformat(row.get("period_start", start)))
+        last = st.date_input("Period end", date.fromisoformat(row.get("period_end", end)))
         offset = st.text_input("Reporting UTC offset (optional, such as -08:00)", row.get("reporting_offset", ""))
         notes = st.text_area("Notes (optional)", row.get("notes", ""), max_chars=1000)
         st.caption("Source · Manual / Facebook Business Dashboard")
         if st.form_submit_button("Save observation"):
+            if value is None:
+                st.warning("Enter a measured value before saving.")
+                return
             call(f"{route}/manual/{selected}" if selected else f"{route}/manual", "PUT" if selected else "POST",
-                 payload={"page_id": page, "item_id": item, "metric": metric, "value": value * factor,
-                          "basis": basis, "period_start": str(first), "period_end": str(last),
+                 payload={"page_id": page, "item_id": None, "metric": metric, "value": value,
+                          "basis": "period", "period_start": str(first), "period_end": str(last),
                           "observed_day": str(observed), "reporting_offset": offset.strip(), "notes": notes})
             st.rerun()
 
@@ -163,22 +157,15 @@ def show_facebook_analytics(content_route, items, dates=None):
         return
     start, end = map(str, dates)
     try:
-        data = call(route, params={"start": start, "end": end})
+        data = organic_page(call(route, params={"start": start, "end": end}))
         rows = page_rows(data, start, end)
         overview, availability = st.tabs(("Page overview", "Data availability and manual entry"))
         with overview:
-            st.caption("Daily values use Meta reporting boundaries. Follower totals are observations as of collection. "
-                       "Unique viewers and overlapping Page, post, and reel views are shown separately.")
-            latest_followers = {}
+            st.caption("Only verified organic Page video views are included. Manual organic figures are separate.")
             series = defaultdict(list)
             for row in rows:
-                if row["metric"] == "followers_count":
-                    latest_followers[row["page_id"]] = row
-                if row["basis"] in {"day", "point"}:
+                if row["basis"] == "day":
                     series[row["page_id"], row["metric"], row["api_version"]].append(row)
-            for page, row in latest_followers.items():
-                st.metric(f"Followers · {page}", row["value"])
-                st.caption(f"Observed on {row['day']}")
             if series:
                 selection = st.selectbox("Trend", list(series),
                                          format_func=lambda key: f"{PAGE_MANUAL[key[1]][0]} · {key[0]} · {key[2]}")
@@ -193,13 +180,7 @@ def show_facebook_analytics(content_route, items, dates=None):
         with availability:
             table(availability_rows(data, rows))
             st.caption("For content metrics and their API status, open the post or reel under Content performance.")
-            item_ids = {row["item_id"] for row in data["manual"] if row["item_id"] and row["basis"] == "lifetime"}
-            snapshots = {
-                item: call(f"{content_route}/items/{item}", params={"start": start, "end": end})["snapshots"]
-                for item in item_ids
-            }
-            manual = manual_rows(data, rows, snapshots)
-            table(manual)
+            st.caption("Manual editing is limited to organic Page metrics. Other observations remain stored.")
             edit_manual(route, data, items, start, end)
     except APIError as exc:
         st.warning(str(exc))

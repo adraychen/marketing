@@ -64,11 +64,11 @@ def test_publication_filter_utc_boundaries_and_csv_metrics():
     assert [r["id"] for r in selected] == ["ig"]
     assert publication_items(items, start, end, False) == items
     details = {"ig": {"metadata": {"content_type": "reel"}, "lifetime_snapshots": [
-        {"observed_at": "2026-12-09T20:00:00Z", "metrics": {"views": 0, "likes": 2, "ig_reels_avg_watch_time": 1500}}]}}
+        {"observed_at": "2026-12-09T20:00:00Z", "metrics": {"source": "Instagram Graph API", "views": 0, "likes": 2, "ig_reels_avg_watch_time": 1500}}]}}
     rows = content_rows(selected, details, start, end, {})
     assert rows[0]["Content type"] == "reel"
     assert rows[0]["Views / Impressions"] == 0
-    assert rows[0]["Reel average watch time (seconds)"] == 1.5
+    assert rows[0]["Reel average watch time (seconds)"] is None
     assert rows[0]["Total engagements"] is None
     with patch("frontend.views.st") as ui:
         table(rows, "instagram.csv")

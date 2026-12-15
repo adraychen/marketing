@@ -80,7 +80,7 @@ def app():
                 st.write(result.get("status"))
                 if result.get("message"):
                     st.warning(result["message"])
-                st.session_state.pop("instagram-account-v2:" + base + "/content", None)
+                st.session_state.pop("instagram-account-v3:" + base + "/content", None)
             from datetime import date
             reposts(base + "/content", date.min, date.max)
         settings(mode, org, base)

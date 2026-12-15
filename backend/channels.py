@@ -2,9 +2,9 @@
 from urllib.parse import parse_qs, urlsplit
 from datetime import datetime, timezone
 
-from backend.organic_links import tags as item_tags
+from backend.organic_links import CLICK_IDS, PAID_MEDIA, tags as item_tags
 
-VERSION = "2026-12-12.1"
+VERSION = "2026-12-14.1"
 CHANNELS = ("Google Paid Search", "Google Organic Search", "Meta Paid — Facebook", "Meta Paid — Instagram",
             "Facebook Organic Content", "Facebook Referral — Unattributed", "Instagram Organic Content",
             "Instagram Referral — Unattributed", "Shopify Blog / Organic Search", "Other Referral", "Direct / Unknown",
@@ -12,24 +12,37 @@ CHANNELS = ("Google Paid Search", "Google Organic Search", "Meta Paid — Facebo
 FIELDS = ("source", "medium", "campaign", "content")
 
 
-def owned_tags(items):
+def owned_tags(items, ad_links=()):
     """Only a unique, imported content item establishes an owned-content match."""
     tags = {}
+    blocked = {tuple(link["utm"].get(k) for k in FIELDS) for link in ad_links}
+    # Creative URL tags may override the destination's original organic query.
+    for link in ad_links:
+        try:
+            query = parse_qs(urlsplit(link.get("destination") or "").query, keep_blank_values=True)
+        except ValueError:
+            continue
+        if all(len(query.get("utm_" + key, [])) == 1 for key in FIELDS):
+            blocked.add(tuple(query["utm_" + key][0] for key in FIELDS))
     for item in items:
+        if not item.get("external_id"):
+            continue
         if item.get("id") and item["source"] in {"facebook", "instagram", "shopify"}:
             key = item_tags(item["source"], item["id"])
             tags.setdefault(key, set()).add((item["source"], str(item["external_id"]), str(item.get("published_at") or "")))
         for url in (item.get("data") or {}).get("links") or []:
             try:
-                query = parse_qs(urlsplit(url).query)
+                query = parse_qs(urlsplit(url).query, keep_blank_values=True)
             except ValueError:
                 continue
             if any(len(query.get("utm_" + key, [])) != 1 for key in FIELDS):
                 continue
             key = tuple(query["utm_" + name][0] for name in FIELDS)
+            if any(k.lower() in CLICK_IDS for k in query):
+                blocked.add(key)
             if all(key):
                 tags.setdefault(key, set()).add((item["source"], str(item["external_id"]), str(item.get("published_at") or "")))
-    return {key: next(iter(ids)) for key, ids in tags.items() if len(ids) == 1}
+    return {key: next(iter(ids)) for key, ids in tags.items() if len(ids) == 1 and key not in blocked}
 
 
 def classify(raw, owned=None, landing_path=None, occurred_at=None):
@@ -42,8 +55,10 @@ def classify(raw, owned=None, landing_path=None, occurred_at=None):
         host = source
     facebook = source in {"facebook", "fb"} or host in {"facebook.com", "www.facebook.com", "m.facebook.com", "l.facebook.com", "lm.facebook.com"}
     instagram = source in {"instagram", "ig"} or host in {"instagram.com", "www.instagram.com", "l.instagram.com", "m.instagram.com"}
-    paid = medium in {"cpc", "ppc", "paid_social", "paid_search", "paid"}
+    paid = medium in PAID_MEDIA
     match = (owned or {}).get(tuple(raw.get(key) or "" for key in FIELDS))
+    if any(k.lower() in CLICK_IDS for k in raw):
+        match = None
     if match:
         try:
             publication = datetime.fromisoformat(match[2].replace("Z", "+00:00"))
@@ -59,7 +74,9 @@ def classify(raw, owned=None, landing_path=None, occurred_at=None):
     content_id = None
     reason = "No reliable source/medium channel evidence"
     channel = "Direct / Unknown"
-    if source in {"chatgpt", "openai"} or host in {"chatgpt.com", "www.chatgpt.com"}:
+    if paid and (raw.get("campaign") or "").strip().lower() == "okoo_organic":
+        reason = "Paid medium conflicts with the reserved organic campaign"
+    elif source in {"chatgpt", "openai"} or host in {"chatgpt.com", "www.chatgpt.com"}:
         channel = "ChatGPT Paid" if paid else "ChatGPT Referral — Unattributed"
         reason = "Explicit paid medium" if paid else "ChatGPT origin alone does not establish paid-ad attribution"
     elif source in {"google", "google_ads"} and medium in {"cpc", "ppc", "paid_search"}:
@@ -84,7 +101,9 @@ def classify(raw, owned=None, landing_path=None, occurred_at=None):
             reason = "Unique tagged article link"
     elif medium == "referral" and source not in {"", "(direct)", "(not set)"}:
         channel, reason = "Other Referral", "Referral source without owned-campaign evidence"
-    return {"channel": channel, "classification_version": VERSION, "classification_reason": reason,
+    return {"channel": channel, "attribution_scope": "organic" if content_id else "paid" if paid and
+            channel.startswith(("Meta Paid", "Google Paid", "ChatGPT Paid")) else "unknown",
+            "classification_version": VERSION, "classification_reason": reason,
             "content_id": content_id, "raw_attribution": dict(raw),
             "campaign_attribution": "Matched owned content" if content_id else "Unattributed to a specific campaign/content item"}
 
