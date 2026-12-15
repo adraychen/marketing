@@ -1,5 +1,6 @@
 """Instagram discovery and immutable lifetime observations."""
-from datetime import datetime, timezone
+from datetime import datetime
+from backend.organic_scope import REPORT_ZONE
 import re
 
 import httpx
@@ -12,7 +13,8 @@ from backend.repositories import database
 
 def sync(client, org, page, identifier, token, version, fallback=None):
     if not token or not (page or identifier):
-        repo.sync_status(org, "instagram", "skipped", message="Instagram account or credential is missing.")
+        for name in ("instagram", "instagram_insights"):
+            repo.sync_status(org, name, "skipped", message="Check CONTENT_INSTAGRAM_ACCOUNT_ID or CONTENT_META_PAGE_ID and CONTENT_META_PAGE_ACCESS_TOKEN or CONTENT_INSTAGRAM_ACCESS_TOKEN.")
         return True
     try:
         if not re.fullmatch(r"v[0-9]+\.[0-9]+", version) or not re.fullmatch(r"[0-9]+", identifier or page):
@@ -28,6 +30,7 @@ def sync(client, org, page, identifier, token, version, fallback=None):
         repo.sync_status(org, "instagram", "succeeded", len(items))
     except (ContentError, httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         repo.sync_status(org, "instagram", "failed", message=str(exc) if isinstance(exc, ContentError) else "Instagram discovery failed.")
+        repo.sync_status(org, "instagram_insights", "skipped", message="Discovery failed. Prior observations retained.")
         return True
     count, incomplete, first_issue = 0, False, None
     for item in stored:
@@ -42,7 +45,7 @@ def sync(client, org, page, identifier, token, version, fallback=None):
         # Preserve last successful data when the entire request is denied or fails.
         if reported:
             with database() as cur:
-                repo.write_snapshot(cur, org, item["id"], datetime.now(timezone.utc).date(), version, metrics)
+                repo.write_snapshot(cur, org, item["id"], datetime.now(REPORT_ZONE).date(), version, metrics)
             count += 1
         if set(states.values()) & {"Authentication failed", "Rate limited"}:
             break

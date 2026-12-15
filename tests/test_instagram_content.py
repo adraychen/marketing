@@ -54,20 +54,20 @@ def test_discovery_denial_is_not_an_empty_success():
             list(instagram.media(client, "123", "fake", "v27.0"))
 
 
-def test_publication_filter_utc_boundaries_and_csv_metrics():
+def test_publication_filter_toronto_boundaries_and_csv_metrics():
     start, end = date(2026, 12, 8), date(2026, 12, 9)
     base = {"id": "ig", "source": "instagram", "title": "Reel", "url": "https://instagram.com/reel/1"}
     items = [{**base, "published_at": "2026-12-07T20:00:00-05:00"},
              {**base, "id": "after", "published_at": "2026-12-09T23:30:00-05:00"},
              {**base, "id": "unknown", "published_at": None}]
     selected = publication_items(items, start, end)
-    assert [r["id"] for r in selected] == ["ig"]
+    assert [r["id"] for r in selected] == ["after"]
     assert publication_items(items, start, end, False) == items
-    details = {"ig": {"metadata": {"content_type": "reel"}, "lifetime_snapshots": [
-        {"observed_at": "2026-12-09T20:00:00Z", "metrics": {"source": "Instagram Graph API", "views": 0, "likes": 2, "ig_reels_avg_watch_time": 1500}}]}}
+    details = {"after": {"metadata": {"content_type": "reel"}, "lifetime_snapshots": [
+        {"api_version": "v26.0", "observed_at": "2026-12-10T04:45:00Z", "metrics": {"source": "Instagram Graph API", "views": 0, "likes": 2, "ig_reels_avg_watch_time": 1500}}]}}
     rows = content_rows(selected, details, start, end, {})
     assert rows[0]["Content type"] == "reel"
-    assert rows[0]["Views / Impressions"] == 0
+    assert rows[0]["Organic media views"] == 0
     assert rows[0]["Reel average watch time (seconds)"] is None
     assert rows[0]["Total engagements"] is None
     with patch("frontend.views.st") as ui:
@@ -75,9 +75,9 @@ def test_publication_filter_utc_boundaries_and_csv_metrics():
     exported = ui.download_button.call_args.kwargs["data"].decode("utf-8-sig")
     assert exported == ui.dataframe.call_args.args[0].to_csv(index=False)
     saved = list(csv.DictReader(io.StringIO(exported)))[0]
-    assert saved["Comments"] == saved["Reach"] == ""
+    assert saved["Comments"] == saved["Organic reach"] == ""
     period = content_rows(selected, details, start, end, {}, "Selected Period Performance")[0]
-    assert period["Views / Impressions"] is None
+    assert period["Organic media views"] is None
 
 
 def test_denied_sync_preserves_existing_observations():

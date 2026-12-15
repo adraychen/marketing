@@ -6,6 +6,7 @@ from statistics import median
 import streamlit as st
 
 from frontend.views import table
+from backend.organic_scope import MEDIA, POLICY_VERSION
 from backend.meta_purchase_metrics import purchase_totals
 
 
@@ -113,7 +114,7 @@ def social(base, placement, data, previous, start, end, currency, selected):
 
 
 def enrich(row, end):
-    if row.get("Performance scope") != "Organic only":
+    if row.get("Performance scope") != "Organic only" or row.get("Reporting policy") != POLICY_VERSION:
         raise ValueError("Content comparisons require scope-filtered organic rows.")
     r = dict(row)
     try:
@@ -123,7 +124,8 @@ def enrich(row, end):
     except (ValueError, TypeError):
         r["Age in days"] = None
     for field in ("Total engagements", "Comments", "Likes / Reactions"):
-        r[field + " per 1,000 views"] = divide(r.get(field), r.get("Views / Impressions"), 1000)
+        aligned = r.get(field + " observed (UTC)") == r.get(MEDIA + " observed (UTC)")
+        r[field + " per 1,000 views"] = divide(r.get(field), r.get(MEDIA), 1000) if aligned else None
     r["Purchases / sessions %"] = divide(r.get("Conversions"), r.get("Website sessions"), 100)
     return r
 

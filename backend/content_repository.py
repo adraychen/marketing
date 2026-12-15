@@ -181,7 +181,7 @@ def organic_summary(org, start, end):
 
 
 def organic_post_summary(org, start, end):
-    """One latest observation per Facebook item published in the UTC date cohort."""
+    """One latest observation per Facebook item published in the Toronto date cohort."""
     with database() as cur:
         cur.execute("""
             select i.id, s.metrics, s.observed_at, s.api_version
@@ -189,19 +189,19 @@ def organic_post_summary(org, start, end):
             left join lateral (
                 select metrics, observed_at, api_version from marketing_content_metric_snapshots
                 where organization_id=i.organization_id and item_id=i.id
-                    and observed_day between %s and %s
+                    and (observed_at at time zone 'America/Toronto')::date <= %s
                 order by observed_at desc limit 1
             ) s on true
             where i.organization_id=%s and i.source='facebook'
-                and (i.published_at at time zone 'UTC')::date between %s and %s
+                and (i.published_at at time zone 'America/Toronto')::date between %s and %s
             order by i.id
-        """, (start, end, org, start, end))
+        """, (end, org, start, end))
         return [organic_post(r) for r in cur.fetchall()]
 
 
 def details(org, item_id, start, end):
     with database() as cur:
-        cur.execute("select data, external_id from marketing_content_items where organization_id=%s and id=%s",
+        cur.execute("select data, external_id, source from marketing_content_items where organization_id=%s and id=%s",
                     (org, item_id))
         item = cur.fetchone()
         if not item:
@@ -213,20 +213,13 @@ def details(org, item_id, start, end):
         """, (org, item_id, start, end))
         daily = cur.fetchall()
         cur.execute("""
-            select observed_day,observed_at,api_version,metrics
-            from marketing_content_metric_snapshots where organization_id=%s and item_id=%s
-            and observed_day between %s and %s order by observed_day,observed_at
-        """, (org, item_id, start, end))
-        snapshots = cur.fetchall()
-        # Keep the historical cutoff for as-of reports. A publication cohort also
-        # needs the current observation, including the first sync after publication.
-        cur.execute("""
-            select distinct on (observed_day <= %s) observed_day,observed_at,api_version,metrics
-            from marketing_content_metric_snapshots where organization_id=%s and item_id=%s
-            order by (observed_day <= %s),observed_at desc
-        """, (end, org, item_id, end))
+            select (observed_at at time zone 'America/Toronto')::date as observed_day,
+                   observed_at,api_version,metrics from marketing_content_metric_snapshots
+            where organization_id=%s and item_id=%s order by observed_at desc
+        """, (org, item_id))
         latest = cur.fetchall()
-        lifetime_snapshots = [r for r in latest if r["observed_day"] <= end]
+        snapshots = [r for r in reversed(latest) if start <= r["observed_day"] <= end]
+        lifetime_snapshots = [r for r in latest if r["observed_day"] <= end][:1]
         cur.execute("""
             select l.url,l.utm,i.title as article,p.title as post from marketing_content_links l
             join marketing_content_items i on (i.organization_id,i.id)=(l.organization_id,l.article_id)
@@ -258,7 +251,7 @@ def details(org, item_id, start, end):
         review_fields = ("message", "hashtags", "links", "tags", "handle", "blog", "image", "updatedAt",
                          "seo_title", "meta_description", "canonical_url", "social_title", "social_description",
                          "seo_status", "seo_checked_at", "indexing", "content_type", "media_reference", "video_id")
-        return {"daily": daily, "snapshots": snapshots, "lifetime_snapshots": lifetime_snapshots,
+        return {"source": item["source"], "history": latest, "daily": daily, "snapshots": snapshots, "lifetime_snapshots": lifetime_snapshots,
                 "latest_lifetime": max(latest, key=lambda r: r["observed_at"], default=None),
                 "links": links, "tagged_landing": tagged_landing,
                 "metadata": {"external_id": item["external_id"],

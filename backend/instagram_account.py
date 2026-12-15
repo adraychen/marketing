@@ -18,7 +18,7 @@ def attribution(total):
         for result in group.get("results") or []:
             dims, value = result.get("dimension_values") or [], result.get("value")
             if len(dims) == 1 and type(value) is int and value >= 0:
-                products[dims[0]] = value
+                products[dims[0]] = value if dims[0] not in products else None
     return {"Paid": products.get("AD"), "Organic": products.get("ORGANIC"),
             "Media breakdown": ", ".join(f"{k} {v}" for k, v in products.items()) or None}
 
@@ -31,7 +31,6 @@ def report(client, page, identifier, token, version, start, end):
     profile = read(url, {"fields": "username,followers_count,media_count"}, "profile")
     if not profile.get("username"):
         raise ContentError("Instagram profile unavailable. " + states.get("profile", ""))
-    observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
     rows = []
 
     def add(key, label, value, current=False):
@@ -40,9 +39,11 @@ def report(client, page, identifier, token, version, start, end):
                      "Value": value if valid else None,
                      "Scope": "Current" if current else "Selected period (Pacific)",
                      "Start": None if current else start.isoformat(),
-                     "End": None if current else end.isoformat(), "Observed UTC": observed,
+                     "End": None if current else end.isoformat(),
+                     "Observed UTC": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                      "Status": "Reported" if valid else states.get(key, "Unavailable"),
-                     "API metric": key})
+                     "API metric": key, "Graph API version": version,
+                     "Distribution breakdown": None})
 
     for key, label in (("followers_count", "Followers"), ("media_count", "Published media")):
         add(key, label, profile.get(key), True)
@@ -69,6 +70,8 @@ def report(client, page, identifier, token, version, start, end):
                     value = total.get("value")
         add(key, label, value)
         split = attribution(total)
+        if split["Media breakdown"]:
+            rows[-1]["Distribution breakdown"] = "media_product_type"
         rows[-1].update(split)
         rows[-1]["Attribution"] = ("Unavailable" if rows[-1]["Value"] is None else
                                   "Paid covers total" if value and split["Paid"] == value else

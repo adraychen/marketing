@@ -494,7 +494,7 @@ def count_value(value):
     return type(value) in (int, float) and math.isfinite(value) and value >= 0
 
 
-def organic_media_views(entry):
+def media_view_segments(entry):
     """Accept only an explicit non-ad bucket from the is_from_ads request."""
     buckets = []
     value = insight_value(entry)
@@ -512,10 +512,17 @@ def organic_media_views(entry):
             dims = result.get("dimension_values") if isinstance(result, dict) else None
             if isinstance(dims, list) and len(dims) == 1:
                 buckets.append((dims[0], result.get("value")))
-    non_ad = {v for k, v in buckets if str(k).lower() in {"false", "0", "organic", "non_paid", "non_ads"}
-              and count_value(v)}
-    if len(non_ad) == 1:
-        return non_ad.pop()
+    segments = {}
+    for segment, aliases in (("non_ad", {"false", "0", "organic", "non_paid", "non_ads"}),
+                             ("ad", {"true", "1", "paid", "ads"})):
+        values = {v for k, v in buckets if str(k).lower() in aliases and count_value(v)}
+        if len(values) == 1:
+            segments[segment] = values.pop()
+    return segments
+
+
+def organic_media_views(entry):
+    return media_view_segments(entry).get("non_ad")
 
 
 def facebook_metrics(client, post, token, version, *, availability=None, video_id=None, content_type=None,
@@ -575,7 +582,12 @@ def facebook_metrics(client, post, token, version, *, availability=None, video_i
     for entry in body.get("data", []):
         if not isinstance(entry, dict) or entry.get("name", "post_media_view") != "post_media_view" or entry.get("period") not in (None, "lifetime"):
             continue
-        organic = organic_media_views(entry)
+        segments = media_view_segments(entry)
+        if segments:
+            results.update(ad_segments=segments, breakdown="is_from_ads")
+        if "ad" in segments:
+            results["post_media_view_paid"] = segments["ad"]
+        organic = segments.get("non_ad")
         if organic is not None:
             results[split] = organic
             states[split] = "Reported"

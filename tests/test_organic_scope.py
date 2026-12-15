@@ -40,15 +40,15 @@ def measure(platform, latest, **values):
 def test_facebook_scope_does_not_create_paid_delivery(latest, split):
     values = dict(post_media_view=100, reactions=1, post_total_media_view_unique=70, post_clicks=0)
     if split is not None:
-        values.update(post_media_view_organic=split, post_media_view_paid=100-split)
+        values.update(post_media_view_organic=split, breakdown="is_from_ads", post_media_view_paid=100-split)
     row = measure("facebook", latest, **values)
-    assert row["Views / Impressions"] == row["Organic views"] == split
+    assert row["Organic media views"] == split
     assert row["Likes / Reactions"] is row["Unique media viewers"] is row["Post clicks"] is None
     assert row["Total engagements"] is row["Engagement rate"] is None
     assert post_total([snapshot(13, **values)], (FB_VIEW,)) == ("—" if split is None else str(split))
     if split is None:
         assert NO_SPLIT in row["Metric notes"]
-        ranked = review([enrich(row, END)] * 3, "Views / Impressions", cohort, "test")
+        ranked = review([enrich(row, END)] * 3, "Organic media views", cohort, "test")
         assert all(r["Group median"] is None and r["Next test"] == "Insufficient comparable data" for r in ranked)
     paid = dict(platform_daily=[], platform_coverage=True, snapshots=[snapshot(13, **values)])
     assert paid_rows(platform_scope(paid, "facebook"), "campaign", "CAD") == []
@@ -65,12 +65,12 @@ def test_instagram_media_and_mixed_aggregates_are_independent(latest):
                   total_likes=23, total_views=100, total_comments=4, reach=50, shares=2, saved=1)
     row = measure("instagram", latest, **values)
     assert row["Total engagements"] == 3 and row["Likes / Reactions"] == 0
-    assert row["Shares"] is row["Reach"] is row["Saves"] is row["Comments"] is None
-    assert row["Views / Impressions"] is row["Engagement rate"] is None
+    assert row["Shares"] is row["Organic reach"] is row["Saves"] is row["Comments"] is None
+    assert row["Organic media views"] is row["Engagement rate"] is None
     assert measure("instagram", latest, views=0, **values)["Engagement rate"] is None
     assert measure("instagram", latest, views=15, **values)["Engagement rate"] == .2
     row = measure("instagram", latest, views=15, metric_scopes={"total_interactions": "paid"}, **values)
-    assert row["Views / Impressions"] == 15 and row["Engagement rate"] is row["Total engagements"] is None
+    assert row["Organic media views"] == 15 and row["Engagement rate"] is row["Total engagements"] is None
     assert social_metrics("instagram", snapshot(14, views=100, total_interactions=3)) == {}
     assert social_metrics("instagram", snapshot(14, **dict(values, period="day"))) == {}
 
@@ -80,12 +80,12 @@ def test_metric_context_and_contradictions():
         "organic", "paid", "mixed", "unknown"]
     split = {"is_from_ads": {"false": 65, "true": 35}}
     assert social_metrics("facebook", snapshot(13, post_media_view=split)) == {FB_VIEW: 65}
-    assert social_metrics("facebook", snapshot(13, post_media_view=split, post_media_view_organic=70)) == {}
+    assert social_metrics("facebook", snapshot(13, post_media_view=split, breakdown="is_from_ads", post_media_view_organic=70)) == {}
     assert social_metrics("facebook", snapshot(13, post_media_view={"is_from_followers": {"false": 65}})) == {}
     assert social_metrics("facebook", snapshot(13, post_media_view_organic=65, scope="mixed")) == {}
     assert social_metrics("facebook", snapshot(13, post_media_view_organic=65, source="Ads Insights")) == {}
     with pytest.raises(ValueError):
-        enrich({"Views / Impressions": 100, "Total engagements": 10}, END)
+        enrich({"Organic media views": 100, "Total engagements": 10}, END)
 
 
 def test_content_report_exports_only_projected_observations(monkeypatch):

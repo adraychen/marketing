@@ -5,7 +5,12 @@ The dashboard, summaries, content comparisons and exports share the scope checks
 trends or rankings. The raw API observations remain available for diagnostics.
 A blank and a reason indicate missing evidence. A reported organic zero remains zero.
 Mixed totals and unknown measurements are excluded from both performance scopes.
-No database migration or historical rewrite is required.
+The API projects legacy observations again at read time. It withholds mixed values
+even from an old renderer. Graph v26.0 and timestamped, compatible measurements
+are required. Release checks compare API, Streamlit and renderer versions.
+Apply `supabase/migrations/20261215000100_organic_followup.sql` for saved links
+and conversations before deploying the API, content worker and Streamlit app.
+No historical performance rows need rewriting.
 
 ## Metric sources
 
@@ -24,15 +29,21 @@ reach from total reach. An absent or contradictory split keeps the result unavai
 
 ## Lifetime content and selected dates
 
-The publication filter uses UTC. **Lifetime Performance** uses one observation per item.
-**Through selected end date** is the default and uses the stored observation day.
-Choose **Latest available** to include subsequent refreshes. Its CSV filename ends
-in `-latest.csv`. **Selected Period Performance** leaves
-daily post activity blank when only lifetime data exists. The API returns `latest_lifetime`
-separately from `lifetime_snapshots`, which preserves the historical cutoff for other
-reports. Use the observation time when comparing downloads. Identical observations on
-the same day may share the earlier stored timestamp. The latest successful sync and
-export generation time describe different events.
+Use Toronto calendar days for publication, enquiry and cutoff dates. Store absolute
+times in UTC. **Through selected end date** remains the default. It selects each
+metric's last eligible lifetime observation through the end of that Toronto day.
+**Latest available** includes subsequent observations. Filenames end in
+`-through-YYYY-MM-DD.csv` or `-latest.csv`. An older value retained after a failed
+refresh carries its original timestamp and a warning. Social rates require the
+same observation. An explicit decrease, including a revision to zero, takes priority.
+**Selected Period Performance** keeps unsupported daily post measures blank.
+
+Platform rows separate **Organic 3-second video views** for Facebook Page dates
+from **Organic media views**, **Organic impressions** and **Organic reach**.
+Post coverage and observation ranges describe the publication cohort separately.
+A snapshot can contain no verified measurements. Sync attempts, last successes,
+social measurements, website import coverage and export creation each have their
+own fields. A newer import does not refresh an older social observation.
 
 - Metric notes explain missing figures and flag decreases from the last observation
   on or before the selected end. Empty responses can reflect processing delays.
@@ -47,13 +58,36 @@ export generation time describe different events.
   cannot identify organic activity. See [channel attribution](CHANNEL_ATTRIBUTION.md).
   A previous Shop order remains unattributed to Instagram.
 
+## Tracked products and genuine enquiries
+
+In Organic Marketing, choose a Facebook or Instagram post and open **Tracked
+product link**. Admins can register an Okoo product URL, optionally enter a
+lowercase campaign slug and copy the saved URL. Share it on the corresponding
+unpaid placement. Keep distinct links for ads. Variant and discount parameters
+are retained. Use **Manual product enquiries** to record or update an anonymous
+conversation reference. Keep a profile DM's post unknown unless supported.
+Mark tests and owner activity. A confirmed unpaid conversation or verified organic
+post referral counts once per platform and reference on the enquiry date.
+An eligible order ID can be cross-checked but cannot create a sale. Readers see
+counts only. This workflow sends no messages.
+
+The tracking state distinguishes missing configuration, configured links with
+no match, unavailable imports, ambiguity and verified outcomes. GA4 session,
+product, cart, checkout and purchase counts are aggregate stages. They cannot
+be joined into a customer journey from these reports. Shopify eligible orders
+and current revenue are separate. See the [GA4 tag guide](https://support.google.com/analytics/answer/10917952)
+and [traffic dimensions](https://support.google.com/analytics/answer/11242870).
+
 ## Diagnosing a refresh
 
 In **Connections & Sync**, Meta Organic Ads refreshes Facebook. Shopify includes
 GA4 attribution and commerce. Instagram has its own import panel. A service with
 missing settings can skip a collector even when its worker process exits cleanly.
 Check actual source results. The scheduled worker can have different configuration
-from the API service. Keep credentials on the backend and worker.
+from the API service. Match the enabled flags, IDs, version and credentials
+on both services. Check the explicit missing setting names in the source status.
+Missing non-ad evidence produces an incomplete Facebook insights result, even
+when discovery works. Keep credentials on the backend and worker.
 
 For Facebook verify the Page ID, token and `read_insights` and `pages_read_engagement`.
 For a denied comments read, inspect Page access and
@@ -66,7 +100,7 @@ the requested dates. Never extend coverage via a manual database edit.
 
 ## Reporting behavior
 
-- Headline cards and daily charts cover source reporting dates. Publication counts use UTC.
+- Headline cards and daily charts cover source reporting dates. Publication counts use Toronto dates.
   The publication filter selects content independently of the platform summary. A post
   lifetime observation does not become daily activity.
 - Comparisons align the preceding period by day. Deltas require complete dates and a
@@ -99,6 +133,6 @@ Page editing, SEO details and UTM generation. Viewing reports never changes a sn
 
 Run `python -m pytest -q` from the activated project environment. Set
 `TEST_LOCAL_UI=1` to include the local demo servers. The focused coverage in
-`test_organic_scope.py` and `test_organic_refresh.py` checks both cutoff choices,
+ `test_organic_scope.py`, `test_organic_refresh.py` and `test_organic_followup.py` checks both cutoff choices,
 the rendered table and CSV bytes, the non-ad breakdown, independent Instagram
 measurements, tracking conflicts and missing values.

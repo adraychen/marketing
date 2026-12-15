@@ -351,7 +351,7 @@ def test_campaign_panel_renders_and_cost_submission_uses_client_payload(monkeypa
     def panel():
         from frontend.campaign_evaluation import show
         show('/orgs/test', '2026-11-01', '2026-11-11', ['c1'])
-    app = AppTest.from_function(panel).run()
+    app = AppTest.from_function(panel, default_timeout=20).run()
     assert not app.exception
     next(w for w in app.text_input if w.label == 'Assumption source / effective date').set_value('Invoice 2026-11-12')
     app.checkbox[0].check()

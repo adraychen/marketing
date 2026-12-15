@@ -2,7 +2,7 @@
 from collections import defaultdict
 from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit, unquote
-from backend.organic_links import PAID_MEDIA
+from backend.organic_links import PAID_MEDIA, reserved, test_tags
 from backend.meta_purchase_metrics import PURCHASE_NOTE, purchase_totals
 
 STAGES = (
@@ -131,7 +131,7 @@ def destinations(data, catalog, storefront):
                 issues.append('Source/medium case or whitespace differs from normalized naming; exact matching retained')
             paid = (utm["medium"].strip().lower() in PAID_MEDIA
                     and utm["source"].strip().lower() in {"facebook", "fb", "instagram", "ig", "meta"}
-                    and utm["campaign"].strip().lower() != "okoo_organic")
+                    and not reserved(utm["campaign"], utm["content"]) and not test_tags(utm))
             if not paid:
                 issues.append("Paid attribution requires a Meta source and an explicit paid medium without conflicting organic tags.")
             parsed = split_url(url)

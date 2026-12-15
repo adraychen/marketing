@@ -1,4 +1,5 @@
 import csv
+from time import monotonic
 import io
 from datetime import date
 
@@ -13,10 +14,11 @@ def account(route, start, end, organic=False):
         st.subheader("Account performance")
         st.caption("Account totals may include ads. They cannot be assigned to individual reposts. "
                "Followers and published media reflect the current profile. Choose up to 30 days for insights.")
-    key = "instagram-account-v3:" + route
+    key = "instagram-account-v4:" + route
     period = (str(start), str(end))
     refresh = not organic and st.button("Refresh account insights", key=key + ":refresh")
-    if refresh or st.session_state.get(key, (None,))[0] != period:
+    cached = st.session_state.get(key)
+    if refresh or not cached or len(cached) != 3 or cached[0] != period or monotonic() - cached[2] > 900:
         try:
             rows = call(route + "/instagram-account", params=dict(zip(("start", "end"), period)), timeout=55)
         except APIError as exc:
@@ -25,19 +27,10 @@ def account(route, start, end, organic=False):
                 raise
             st.warning(str(exc))
             return
-        st.session_state[key] = period, rows
+        st.session_state[key] = period, rows, monotonic()
     rows = st.session_state[key][1]
     if organic:
-        from backend.organic_scope import compatible, measurement
-        result = {}
-        for row in rows:
-            key = row.get("Metric")
-            if key not in {"Views", "Accounts reached", "Interactions"}:
-                continue
-            # Only the explicit non-ad account bucket. Never subtract paid reach.
-            value = row.get("Organic")
-            result[key] = value if key not in result and compatible(row, key) and measurement(value) else None
-        return result
+        return {"insights": rows}
     values = {row["Metric"]: row["Value"] for row in rows}
     for col, label in zip(st.columns(3), ("Views", "Accounts reached", "Followers")):
         value = values.get(label)

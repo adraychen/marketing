@@ -23,3 +23,40 @@ def tracked_url(destination, platform, item_id):
     params.extend(zip(("utm_source", "utm_medium", "utm_campaign", "utm_content"),
                       tags(SOURCES[platform], item_id)))
     return urlunsplit(url._replace(query=urlencode(params)))
+
+
+def reserved(campaign, content=""):
+    name = (campaign or "").casefold().strip()
+    return (name == "okoo_organic" or name.startswith("okoo_organic_")
+            or (content or "").casefold().startswith("okoo-post-"))
+
+
+def test_tags(raw):
+    return any(str(raw.get(k) or "").strip().casefold().startswith(("okoo_test", "okoo_owner", "okoo-debug"))
+               for k in ("source", "campaign", "content", "term"))
+
+
+def product_link(destination, platform, item_id, campaign=None, *, test=False):
+    """One stable creative tag per platform, post, campaign and product URL."""
+    import hashlib
+    import re
+    if platform not in ("Instagram", "Facebook"):
+        raise ValueError("Choose a Facebook or Instagram post.")
+    url = urlsplit(destination.strip())
+    if (not re.fullmatch(r"/(?:[a-zA-Z-]+/)?(?:collections/[^/]+/)?products/[\w-]+/?", url.path)
+            or any(c.isspace() for c in destination.strip())):
+        raise ValueError("Choose a product page on okoostore.com.")
+    params = parse_qsl(url.query, keep_blank_values=True)
+    for key, value in params:
+        if key.lower() == "utm_medium" and value.strip().lower() in PAID_MEDIA:
+            raise ValueError("Use a clean product URL without paid tracking.")
+    clean = urlunsplit(url._replace(query=urlencode([(k, v) for k, v in params if not k.lower().startswith("utm_")])))
+    base = urlsplit(tracked_url(clean, platform, item_id))
+    campaign = (campaign or "").strip()
+    if campaign and not re.fullmatch(r"[a-z0-9_-]{1,64}", campaign):
+        raise ValueError("Use a short campaign identifier with lowercase letters, digits, underscores or hyphens.")
+    digest = hashlib.sha256(f"{platform}|{item_id}|{campaign}|{clean}".encode()).hexdigest()[:16]
+    marker = "okoo_test" if test else "okoo_organic"
+    content = ("okoo_test-" if test else "okoo-post-") + str(item_id) + "-" + digest
+    tags = {"utm_campaign": marker + ("_" + campaign if campaign else ""), "utm_content": content}
+    return urlunsplit(base._replace(query=urlencode([(k, tags.get(k, v)) for k, v in parse_qsl(base.query, keep_blank_values=True)])))

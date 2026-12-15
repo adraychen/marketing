@@ -39,7 +39,8 @@ def message(exc):
 
 def discovery(client, org, source, account, token, fetch):
     if not account or not token:
-        return finish(org, source, "skipped", message="Source account or credential is missing.")
+        return finish(org, source, "skipped", message=("Check CONTENT_META_PAGE_ID and CONTENT_META_PAGE_ACCESS_TOKEN."
+                      if source == "facebook" else "Check CONTENT_SHOPIFY_SHOP and CONTENT_SHOPIFY_ACCESS_TOKEN or CONTENT_SHOPIFY_CLIENT_ID and CONTENT_SHOPIFY_CLIENT_SECRET."))
     try:
         rows = list(fetch(client, account, token))
         with database() as cur:
@@ -120,7 +121,7 @@ def organic_destinations(client, org, page, property_id, storefront, days):
     """Refresh destination context; never assign this traffic to an individual post."""
     source = "ga4_organic_destinations"
     if not page or not re.fullmatch(r"[0-9]+", property_id or ""):
-        return finish(org, source, "skipped", message="Facebook Page or GA4 property is missing.")
+        return finish(org, source, "skipped", message="Check CONTENT_META_PAGE_ID and CONTENT_GA4_PROPERTY_ID.")
     end = datetime.now(ZoneInfo(environment("CONTENT_GA4_TIMEZONE", "America/Toronto"))).date() - timedelta(days=1)
     start = end - timedelta(days=days - 1)
     with database() as cur:
@@ -172,7 +173,7 @@ def article_indexing(client, org, site, shop):
 
 def post_insights(client, org, page, token, version):
     if not page or not token or not version:
-        return finish(org, "facebook_insights", "skipped", message="Facebook source is not configured.")
+        return finish(org, "facebook_insights", "skipped", message="Check CONTENT_META_PAGE_ID, CONTENT_META_PAGE_ACCESS_TOKEN and CONTENT_META_API_VERSION.")
     today = datetime.now(ZoneInfo(environment("CONTENT_SNAPSHOT_TIMEZONE", "America/Toronto"))).date()
     with database() as cur:
         posts = repo.read_items(cur, org, "facebook", page)
@@ -197,15 +198,16 @@ def post_insights(client, org, page, token, version):
                 state for key, state in availability.items()
                 if key not in metrics and key not in optional_restrictions
             }
-            if errors or not metrics:
+            if errors or not metrics or "post_media_view_organic" not in metrics:
                 failures += 1
                 first_error = first_error or next((diagnostics.get(k, v) for k, v in availability.items()
-                                                   if v in errors), "No post metrics returned. Check post access or retry.")
+                                                   if v in errors), "Organic breakdown unavailable for one or more posts.")
             # A failed import must not become the latest lifetime measurement.
             if metrics:
                 with database() as cur:
                     repo.write_snapshot(cur, org, post["id"], today, version,
-                                        {**metrics, "availability": availability, "diagnostics": diagnostics})
+                                        {**metrics, "availability": availability, "diagnostics": diagnostics,
+                                         "source": "Facebook Graph API", "period": "lifetime", "object_type": "post"})
                 records += 1
             if "Rate limited" in errors or "Authentication failed" in errors:
                 break
@@ -225,7 +227,7 @@ def post_insights(client, org, page, token, version):
 def page_insights(client, org, page, token, version, days):
     source = "facebook_page_insights"
     if not page or not token:
-        return finish(org, source, "skipped", message="Facebook source is not configured.")
+        return finish(org, source, "skipped", message="Check CONTENT_META_PAGE_ID, CONTENT_META_PAGE_ACCESS_TOKEN and CONTENT_META_API_VERSION.")
     today = datetime.now(ZoneInfo(environment("CONTENT_SNAPSHOT_TIMEZONE", "America/Toronto"))).date()
     end = datetime.now(ZoneInfo("America/Los_Angeles")).date() - timedelta(days=1)
     skip = unsupported_page_metrics(org, page, version)
@@ -340,7 +342,7 @@ def commerce_sync(client, org, shop, token, client_id, client_secret, days):
         try:
             if source == "shopify_orders":
                 if not shop or not (token or client_id and client_secret):
-                    failed |= finish(org, source, "skipped", message="Shopify store or credentials are missing.")
+                    failed |= finish(org, source, "skipped", message="Check CONTENT_SHOPIFY_SHOP, CONTENT_SHOPIFY_ACCESS_TOKEN or CONTENT_SHOPIFY_CLIENT_ID and CONTENT_SHOPIFY_CLIENT_SECRET.")
                     continue
                 credential = token or shopify_token(client, shop, client_id, client_secret)
                 count = commerce.import_orders(client, org, shop, credential, days,
@@ -348,7 +350,7 @@ def commerce_sync(client, org, shop, token, client_id, client_secret, days):
             else:
                 prop = environment("CONTENT_GA4_PROPERTY_ID")
                 if not re.fullmatch(r"[0-9]+", prop):
-                    failed |= finish(org, source, "skipped", message="Set the numeric GA4 property ID.")
+                    failed |= finish(org, source, "skipped", message="Check CONTENT_GA4_PROPERTY_ID.")
                     continue
                 detailed = environment("CAMPAIGN_EVALUATION_ENABLED").lower() in {"1", "true", "yes"}
                 try:
@@ -452,7 +454,10 @@ def main(argv=None, platforms=None):
             return shopify_articles(c, account, token, storefront, blog)
 
         failed = False
-        if "instagram" in selected and (platforms or environment("CONTENT_INSTAGRAM_SYNC_ENABLED").lower() == "true"):
+        if "instagram" in selected and environment("CONTENT_INSTAGRAM_SYNC_ENABLED").lower() != "true":
+            for name in ("instagram", "instagram_insights"):
+                finish(org, name, "skipped", message="CONTENT_INSTAGRAM_SYNC_ENABLED is off on this service.")
+        elif "instagram" in selected:
             from backend.instagram_sync import sync as sync_instagram
             failed |= sync_instagram(client, org, page, environment("CONTENT_INSTAGRAM_ACCOUNT_ID"),
                                      meta_token or environment("CONTENT_INSTAGRAM_ACCESS_TOKEN"), version,

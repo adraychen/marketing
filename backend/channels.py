@@ -2,9 +2,9 @@
 from urllib.parse import parse_qs, urlsplit
 from datetime import datetime, timezone
 
-from backend.organic_links import CLICK_IDS, PAID_MEDIA, tags as item_tags
+from backend.organic_links import CLICK_IDS, PAID_MEDIA, reserved, test_tags, tags as item_tags
 
-VERSION = "2026-12-14.1"
+VERSION = "2026-12-15.1"
 CHANNELS = ("Google Paid Search", "Google Organic Search", "Meta Paid — Facebook", "Meta Paid — Instagram",
             "Facebook Organic Content", "Facebook Referral — Unattributed", "Instagram Organic Content",
             "Instagram Referral — Unattributed", "Shopify Blog / Organic Search", "Other Referral", "Direct / Unknown",
@@ -12,7 +12,7 @@ CHANNELS = ("Google Paid Search", "Google Organic Search", "Meta Paid — Facebo
 FIELDS = ("source", "medium", "campaign", "content")
 
 
-def owned_tags(items, ad_links=()):
+def owned_tags(items, ad_links=(), *, states=None):
     """Only a unique, imported content item establishes an owned-content match."""
     tags = {}
     blocked = {tuple(link["utm"].get(k) for k in FIELDS) for link in ad_links}
@@ -24,13 +24,17 @@ def owned_tags(items, ad_links=()):
             continue
         if all(len(query.get("utm_" + key, [])) == 1 for key in FIELDS):
             blocked.add(tuple(query["utm_" + key][0] for key in FIELDS))
+    ad_ids = {str(k[3]).casefold() for k in blocked if k[3]}
+    candidates = {}
     for item in items:
         if not item.get("external_id"):
             continue
         if item.get("id") and item["source"] in {"facebook", "instagram", "shopify"}:
             key = item_tags(item["source"], item["id"])
             tags.setdefault(key, set()).add((item["source"], str(item["external_id"]), str(item.get("published_at") or "")))
-        for url in (item.get("data") or {}).get("links") or []:
+        owner = (item["source"], str(item["external_id"]))
+        candidates.setdefault(owner, set())
+        for url in [*((item.get("data") or {}).get("links") or []), *item.get("registered", [])]:
             try:
                 query = parse_qs(urlsplit(url).query, keep_blank_values=True)
             except ValueError:
@@ -40,9 +44,20 @@ def owned_tags(items, ad_links=()):
             key = tuple(query["utm_" + name][0] for name in FIELDS)
             if any(k.lower() in CLICK_IDS for k in query):
                 blocked.add(key)
-            if all(key):
+            if all(key) and not test_tags(dict(zip(FIELDS, key))):
+                if key[1] in {"organic_social", "content"}:
+                    candidates[owner].add(key)
                 tags.setdefault(key, set()).add((item["source"], str(item["external_id"]), str(item.get("published_at") or "")))
-    return {key: next(iter(ids)) for key, ids in tags.items() if len(ids) == 1 and key not in blocked}
+    valid = {key: next(iter(ids)) for key, ids in tags.items()
+             if len(ids) == 1 and key not in blocked and key[3].casefold() not in ad_ids}
+    if states is not None:
+        for (source, external_id), keys in candidates.items():
+            verified = [k for k in keys if k in valid and classify(dict(zip(FIELDS, k)), valid,
+                        occurred_at="9999-12-30")["content_id"] == external_id]
+            state = ("Ambiguous attribution" if len(verified) != len(keys) else
+                     "Tracking configured" if verified else "Tracking not configured")
+            states.append({"source": source, "external_id": external_id, "state": state})
+    return valid
 
 
 def classify(raw, owned=None, landing_path=None, occurred_at=None):
@@ -74,7 +89,9 @@ def classify(raw, owned=None, landing_path=None, occurred_at=None):
     content_id = None
     reason = "No reliable source/medium channel evidence"
     channel = "Direct / Unknown"
-    if paid and (raw.get("campaign") or "").strip().lower() == "okoo_organic":
+    if test_tags(raw) or raw.get("is_test") or raw.get("is_owner"):
+        reason = "Owner or test activity excluded"
+    elif paid and reserved(raw.get("campaign"), raw.get("content")):
         reason = "Paid medium conflicts with the reserved organic campaign"
     elif source in {"chatgpt", "openai"} or host in {"chatgpt.com", "www.chatgpt.com"}:
         channel = "ChatGPT Paid" if paid else "ChatGPT Referral — Unattributed"

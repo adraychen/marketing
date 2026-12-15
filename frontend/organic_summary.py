@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import streamlit as st
 from backend.metrics import previous_period
-from backend.organic_scope import FB_VIEW, article_activity, social_metrics
+from backend.organic_scope import FB_VIEW, article_activity, social_metrics, local_day
 from frontend.client import call, APIError
 from frontend.views import table
 
@@ -37,7 +37,7 @@ def show_overview(base, catalog, start, end, commerce_data=None):
 
     def published(source):
         items = [r for r in catalog["items"] if r["source"] == source and r.get("published_at")]
-        count = sum(str(start) <= r["published_at"][:10] <= str(end) for r in items)
+        count = sum(start <= d <= end for r in items if (d := local_day(r["published_at"])))
         return f"{count:,}" if items or runs.get(source, {}).get("status") == "succeeded" else "—"
 
     try:
@@ -53,7 +53,7 @@ def show_overview(base, catalog, start, end, commerce_data=None):
             "Google search clicks": headline(blog, "gsc_page", "search_clicks"),
             "Data status": blog_status}])
     st.caption("GA4 organic article views and landing sessions, Search Console search impressions and clicks. "
-               "Metrics cover reported dates in the selected period. Published counts use UTC. "
+               "Metrics cover reported dates in the selected period. Published counts use Toronto dates. "
                "— means unavailable or multiple reporting properties. Article details are under Organic Marketing → Shopify Blog.")
 
     st.markdown("#### Posts and Reels published")

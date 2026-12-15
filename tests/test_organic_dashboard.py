@@ -24,9 +24,9 @@ def row(report="gsc_page", day="2026-11-10", **values):
 def test_activity_dates_include_old_content_and_publication_count_is_separate():
     data = {"article": {"daily": [row(impressions=10, clicks=0)]}}
     result = content_rows([BLOG], data, START, END, {})[0]
-    assert result["Views / Impressions"] == 10
+    assert result["Organic impressions"] == 10
     assert result["Link clicks"] == 0
-    assert result["Reach"] is None
+    assert result["Organic reach"] is None
     assert published([BLOG], [], "Shopify Blog", START, END) == 0
     assert published([], [], "Instagram", START, END) is None
 
@@ -35,7 +35,7 @@ def test_lifetime_and_destination_context_are_not_post_period_activity():
     data = {"post": {"snapshots": [{"observed_at": "2026-11-10T00:00:00Z", "api_version": "v26.0", "metrics": {"post_media_view": 900, "reactions": 100}}],
                      "daily": [row("ga4_traffic", sessions=70, ecommercePurchases=9)]}}
     result = content_rows([POST], data, START, END, {}, "Selected Period Performance")[0]
-    assert all(result[k] is None for k in ("Views / Impressions", "Total engagements", "Website sessions", "Conversions"))
+    assert all(result[k] is None for k in ("Organic media views", "Total engagements", "Website sessions", "Conversions"))
 
 
 def test_lifetime_default_as_of_values_and_csv_match_without_zero_filling():
@@ -44,15 +44,15 @@ def test_lifetime_default_as_of_values_and_csv_match_without_zero_filling():
     def snapshot(day, **values):
         return {"observed_at": day + "T20:00:00Z", "observed_day": day, "api_version": "v26.0", "metrics": values}
     data = {
-        "photo": {"lifetime_snapshots": [snapshot("2026-11-01", post_media_view=100, post_media_view_organic=41,
+        "photo": {"lifetime_snapshots": [snapshot("2026-11-01", post_media_view=100, post_media_view_organic=41, breakdown="is_from_ads",
                     post_total_media_view_unique=13, reactions=2, post_clicks_by_type={"photo view": 1})]},
-        "post": {"lifetime_snapshots": [snapshot("2026-11-10", post_media_view=9, post_media_view_organic=0, reactions=1,
+        "post": {"lifetime_snapshots": [snapshot("2026-11-10", post_media_view=9, post_media_view_organic=0, breakdown="is_from_ads", reactions=1,
                     fb_reels_total_plays=91, post_video_view_time=342804, post_video_avg_time_watched=5041,
                     post_clicks_by_type={"link clicks": 0}), snapshot("2026-11-12", post_media_view_organic=999)]}}
     rows = content_rows([photo, reel], data, START, END, {})
-    assert rows[0]["Views / Impressions"] == 41  # Before start but valid as of end.
+    assert rows[0]["Organic media views"] == 41  # Before start but valid as of end.
     assert rows[0]["Link clicks"] is None  # Photo views are not link clicks.
-    assert rows[1]["Views / Impressions"] == 0  # No future observation or zero replacement.
+    assert rows[1]["Organic media views"] == 0  # No future observation or zero replacement.
     assert rows[1]["Reel plays"] is None
     assert rows[1]["Reel watch time (seconds)"] is None
     assert rows[1]["Reel average watch time (seconds)"] is None
@@ -65,9 +65,9 @@ def test_lifetime_default_as_of_values_and_csv_match_without_zero_filling():
     assert exported == frame.to_csv(index=False)
     csv_rows = list(csv.DictReader(io.StringIO(exported)))
     assert csv_rows[1]["Comments"] == csv_rows[1]["Total engagements"] == ""
-    assert float(csv_rows[1]["Views / Impressions"]) == 0
+    assert float(csv_rows[1]["Organic media views"]) == 0
     period = content_rows([photo, reel], data, START, END, {}, "Selected Period Performance")
-    assert all(r["Views / Impressions"] is None for r in period)
+    assert all(r["Organic media views"] is None for r in period)
     assert all(r["Visibility definition"] == "Period data unavailable; lifetime data available" for r in period)
 
 
@@ -124,7 +124,7 @@ def test_page_organic_views_exclude_paid_totals_and_unpartitioned_net_follows():
                      page_row("page_media_view", 800), page_row("page_daily_follows_unique", 2),
                      page_row("page_daily_unfollows_unique", 3)]}
     result = metrics([POST], {}, page)
-    assert total(result["Facebook organic 3-second video views"], START, END) == 7
+    assert total(result["Organic 3-second video views"], START, END) == 7
     assert "Facebook net follows · Page-wide" not in result
     assert not any("paid" in k or "media" in k for k in result)
 
@@ -132,7 +132,7 @@ def test_page_organic_views_exclude_paid_totals_and_unpartitioned_net_follows():
 def test_content_request_error_is_distinct_from_unavailable():
     result = content_rows([BLOG], {}, START, END, {"article": "Could not load"})[0]
     assert result["Data status"] == "Error"
-    assert result["Views / Impressions"] is None
+    assert result["Organic media views"] is None
 
 
 def test_csv_contains_only_selected_content_and_current_activity():
@@ -142,8 +142,8 @@ def test_csv_contains_only_selected_content_and_current_activity():
         table(content_rows(selected, data, START, END, {}), "organic.csv")
     rows = list(csv.DictReader(io.StringIO(mocked.download_button.call_args.kwargs["data"].decode("utf-8-sig"))))
     assert len(rows) == 1 and rows[0]["Content ID"] == "article"
-    assert rows[0]["Views / Impressions"] == "0"
-    assert rows[0]["Reach"] == ""
+    assert rows[0]["Organic impressions"] == "0"
+    assert rows[0]["Organic reach"] == ""
 
 
 @pytest.mark.parametrize("platform,selected,expected", [

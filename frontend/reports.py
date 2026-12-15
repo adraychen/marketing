@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 
-from backend.organic_scope import FB_VIEW, NO_SPLIT, article_activity, organic_post, organic_page
+from backend.organic_scope import FB_VIEW, NO_SPLIT, article_activity, organic_post, organic_page, local_day
 from backend.metrics import previous_period, ratio, summarize
 from backend.models import Creative
 from backend.review import MIN_CLICKS, weekly_review
@@ -372,7 +372,7 @@ def add_content(report, route, catalog, campaign, params, terms=False):
         review = {**context, "published_at": item["published_at"], "url": item["url"]}
         item_daily = article_activity(details["daily"]) if item["source"] == "shopify" else []
         item_snapshots = [organic_post(r) for r in details["snapshots"]] if item["source"] == "facebook" else []
-        if item["source"] == "facebook" and str(params["start"]) <= str(item["published_at"])[:10] <= str(params["end"]):
+        if item["source"] == "facebook" and str(params["start"]) <= str(local_day(item["published_at"])) <= str(params["end"]):
             cutoff = details.get("lifetime_snapshots", item_snapshots)
             meta_dashboard.append(organic_post(max(cutoff, key=lambda row: row["observed_at"], default={})))
 
@@ -473,9 +473,9 @@ def add_content(report, route, catalog, campaign, params, terms=False):
         from frontend.organic_summary import post_total
         report.table("Facebook posts and Reels dashboard metrics", [{"Platform": "Facebook",
             "Content published": len(meta_dashboard),
-            "Organic media views": post_total(meta_dashboard, (FB_VIEW,))}])
+            "Organic media views across selected posts": post_total(meta_dashboard, (FB_VIEW,))}])
         report.note("Facebook totals use one organic lifetime observation through the report end per post "
-                    "published during the UTC period. Missing non-ad segments prevent a complete total.")
+                    "published during the Toronto date range. Missing non-ad segments prevent a complete total.")
     report.note("Article views and landing sessions are limited to organic GA4 session channels. "
                 "Google organic impressions and clicks come from Search Console.")
     report.table("Google Search Console article performance", search)
@@ -558,7 +558,7 @@ def add_facebook_analytics(report, route, params, snapshots, campaign):
         return
     data = organic_page(data)
     rows = page_rows(data, params["start"], params["end"])
-    report.note("Organic Page video views cover the Page across content campaigns. "
+    report.note("Organic 3-second video views cover the Facebook Page across content campaigns. "
                 "They are separate from post media views and manual Page observations.")
     report.table("Facebook Page Visibility", rows)
     report.table("Manual Analytics Observations", manual_rows(data, rows, snapshots))

@@ -162,7 +162,7 @@ def table(rows, download_name=None):
     from inspect import signature
     options = {"placeholder": "—"} if "placeholder" in signature(st.dataframe).parameters else {}
     if download_name and download_name.startswith(("organic-content-", "organic-platforms-", "content-review-", "paid-")):
-        keep = {"Views / Impressions", "Likes / Reactions", "Total engagements", "Engagement rate"} if (
+        keep = {"Organic media views", "Likes / Reactions", "Total engagements", "Engagement rate"} if (
             download_name.startswith(("organic-content-", "content-review-"))) else set()
         options["column_order"] = [k for k in frame if k in keep or frame[k].notna().any()]
     st.dataframe(frame, hide_index=True, width="stretch", **options)

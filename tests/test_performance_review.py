@@ -22,9 +22,10 @@ def test_placement_and_missing_metrics():
 
 
 def test_reviews_separate_formats_and_age():
-    base = {"Content": "post", "Platform": "Instagram", "Content type": "Reel", "Performance scope": "Organic only",
+    from backend.organic_scope import POLICY_VERSION
+    base = {"Reporting policy": POLICY_VERSION, "Content": "post", "Platform": "Instagram", "Content type": "Reel", "Performance scope": "Organic only",
             "Performance basis": "Lifetime Performance", "Publication date (UTC)": "2026-01-01",
-            "Views / Impressions": 100, "Comments": 1}
+            "Organic media views": 100, "Comments": 1}
     rows = [base, dict(base, Comments=0), dict(base, Comments=2), dict(base, Comments=None),
             {**base, "Content type": "photo"}, {**base, "Publication date (UTC)": "2026-01-08"}]
     ranked = review([enrich(r, date(2026, 1, 9)) for r in rows], "Comments per 1,000 views", cohort, "test")
@@ -35,15 +36,18 @@ def test_reviews_separate_formats_and_age():
 
 def test_organic_instagram_split(monkeypatch):
     monkeypatch.setattr(organic_dashboard, "call", lambda *a, **k: {"items": [], "sources": []})
-    monkeypatch.setattr(instagram_report, "call", lambda *a, **k: [
-        {"Metric": "Views", "Paid": 192, "Value": 192, "Organic": None},
-        {"Metric": "Interactions", "Organic": 0}])
+    def account(path, params, **kwargs):
+        metadata = {"Graph API version": "v26.0", "Account": "@test", "Observed UTC": "2026-12-15T05:00:00Z",
+                    "Start": params["start"], "End": params["end"], "Distribution breakdown": "media_product_type"}
+        return [{**metadata, "API metric": "views", "Metric": "Views", "Paid": 192, "Value": 192, "Organic": None},
+                {**metadata, "API metric": "total_interactions", "Metric": "Interactions", "Organic": 0}]
+    monkeypatch.setattr(instagram_report, "call", account)
     app = AppTest.from_string("from frontend.organic_dashboard import show\nshow('/test')", default_timeout=20)
     app.session_state["organic-platform:/test"] = "Instagram"
     app.run()
     assert not app.exception
     assert all("192" not in str(frame.value) for frame in app.dataframe)
-    assert any(m.label == "Engagements" and m.value == "0" for m in app.metric)
+    assert any(m.label == "Organic account interactions" and m.value == "0" for m in app.metric)
 
 
 def test_paid_and_content_render(monkeypatch):

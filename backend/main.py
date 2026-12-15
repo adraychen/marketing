@@ -12,11 +12,12 @@ from fastapi.responses import JSONResponse
 from backend import commerce, content_repository, demo, facebook_analytics, meta_ads, repositories as repo
 from backend.auth import Login, Refresh, current_user, session
 from backend.config import MODE
+from backend.organic_scope import POLICY_VERSION, organic_page, projected_details
 from backend.connectors import tiktok
 from backend.connectors.meta_ads import MetaAdsError
 from backend.connectors.google_ads import GoogleAdsError
 from backend import chatgpt_ads
-from backend import reddit_ads
+from backend import reddit_ads, organic_followup
 from backend.reddit_auth import configuration as reddit_configuration
 from backend.connectors.reddit_ads import RedditError
 from backend.connectors.chatgpt_ads import AdsError as ChatGPTAdsError, configuration as chatgpt_configuration
@@ -38,7 +39,7 @@ async def invalid_request(_request, _exc):
 
 @app.get("/health")
 def health():
-    return {"mode": MODE, "review_ai": MODE == "live" and review_ai_enabled()}
+    return {"mode": MODE, "organic_policy": POLICY_VERSION, "review_ai": MODE == "live" and review_ai_enabled()}
 
 
 @app.post("/auth/login")
@@ -152,13 +153,16 @@ def facebook_analytics_report(org: str, start: date, end: date, membership=Depen
         data = facebook_analytics.analytics(org, start, end)
     except UndefinedTable:
         raise HTTPException(503, "Apply the Facebook analytics database migration to enable this section.") from None
-    return {**data, "can_edit": membership["role"] == "admin"}
+    return {**organic_page(data), "can_edit": membership["role"] == "admin"}
 
 
-def facebook_editor(membership=Depends(member)):
+def content_editor(membership=Depends(member)):
     if MODE != "live" or membership["role"] != "admin":
-        raise HTTPException(403, "An organization admin can manage manual Facebook observations.")
+        raise HTTPException(403, "An organization admin can manage content records.")
     return membership
+
+
+organic_followup.register_routes(app, content_editor)
 
 
 def save_facebook_observation(org, observation, observation_id=None):
@@ -177,18 +181,18 @@ def save_facebook_observation(org, observation, observation_id=None):
 
 @app.post("/orgs/{org}/content/facebook-analytics/manual")
 def create_facebook_observation(org: str, observation: facebook_analytics.ManualObservation,
-                                _editor=Depends(facebook_editor)):
+                                _editor=Depends(content_editor)):
     return save_facebook_observation(org, observation)
 
 
 @app.put("/orgs/{org}/content/facebook-analytics/manual/{observation_id}")
 def edit_facebook_observation(org: str, observation_id: UUID, observation: facebook_analytics.ManualObservation,
-                              _editor=Depends(facebook_editor)):
+                              _editor=Depends(content_editor)):
     return save_facebook_observation(org, observation, observation_id)
 
 
 @app.delete("/orgs/{org}/content/facebook-analytics/manual/{observation_id}")
-def delete_facebook_observation(org: str, observation_id: UUID, _editor=Depends(facebook_editor)):
+def delete_facebook_observation(org: str, observation_id: UUID, _editor=Depends(content_editor)):
     if not facebook_analytics.delete_manual(org, str(observation_id)):
         raise HTTPException(404, "Manual observation unavailable.")
     return {"deleted": True}
@@ -427,7 +431,7 @@ def content_details(org: str, item_id: UUID, start: date, end: date, _member=Dep
     item = None if MODE == "demo" else content_repository.details(org, str(item_id), start, end)
     if item is None:
         raise HTTPException(404, "Content item unavailable.")
-    return item
+    return projected_details(item, end)
 
 
 @app.get("/orgs/{org}/content/campaigns/{slug}/links")
@@ -598,6 +602,9 @@ def sync_content_selected(org: str, source: str, membership=Depends(member)):
     status = "partial" if failed or problems else "completed"
     if all(run["status"] == "skipped" for run in runs.values()):
         status = "skipped"
+    elif any(run["status"] == "failed" for run in runs.values()) and not any(
+            run["status"] in {"succeeded", "partial"} for run in runs.values()):
+        status = "failed"
     if any(run["status"] == "skipped" for run in runs.values()):
         problems.append("Check the API service configuration against the scheduled content worker.")
-    return {"status": status, "message": " ".join(problems) or None}
+    return {"status": status, "message": " ".join(problems) or None, "collectors": runs}

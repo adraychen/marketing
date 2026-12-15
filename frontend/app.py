@@ -46,6 +46,16 @@ def sign_in():
 def app():
     health = call("/health", timeout=75)
     mode = health["mode"]
+    # A Streamlit hot update can retain imported Python modules from a previous
+    # release. Fail closed until this entry point, renderer and API agree.
+    from frontend import organic_dashboard
+    release = "organic-2026-12-15.1"
+    ready = (getattr(organic_dashboard, "RENDERER_VERSION", None) == release
+             and health.get("organic_policy") == release)
+    if mode == "live" and not ready:
+        st.warning("Organic reporting is updating. Wait for both services to finish deploying and restart the Streamlit app if this persists.")
+    if mode == "live" and ready and not st.session_state.get("token"):
+        st.caption("Reporting version · " + release)
     if mode == "live" and not st.session_state.get("token"):
         sign_in()
         return
@@ -80,17 +90,20 @@ def app():
                 st.write(result.get("status"))
                 if result.get("message"):
                     st.warning(result["message"])
-                st.session_state.pop("instagram-account-v3:" + base + "/content", None)
+                st.session_state.pop("instagram-account-v4:" + base + "/content", None)
             from datetime import date
             reposts(base + "/content", date.min, date.max)
         settings(mode, org, base)
         return
+    if mode == "live" and nav != "Paid Advertising" and not ready:
+        return
+    st.sidebar.caption("Reporting version · " + release)
     if nav == "Overview":
         show_marketing_overview(base, mode)
         return
     if nav == "Organic Marketing":
         from frontend.organic_dashboard import show
-        show(base, org_id=org_id)
+        show(base, org_id=org_id, can_edit=mode == "live" and org.get("role") == "admin")
         return
     if nav == "Paid Advertising":
         st.markdown("""<style>

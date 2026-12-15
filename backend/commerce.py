@@ -227,24 +227,35 @@ def import_sessions(client, org, property_id, zone, days, detailed=False):
     return len(rows)
 
 
+def ad_destinations(cur, org):
+    # A published link can also be used in a promoted creative. Disqualify
+    # the exact tuple in both attribution paths, even for older resources.
+    ad_links = []
+    cur.execute("select to_regclass('marketing_meta_ads_resources') as resources")
+    if cur.fetchone()["resources"]:
+        from backend.campaign_evaluation import destinations
+        cur.execute("""select kind, data from marketing_meta_ads_resources
+                       where organization_id=%s and kind in ('ads','adsets','campaigns')""", (org,))
+        resources = {"ads": [], "adsets": [], "campaigns": []}
+        for resource in cur.fetchall():
+            resources[resource["kind"]].append(resource["data"])
+        ad_links = destinations(resources, [], "")
+    return ad_links
+
+
 def summary(org, start, end):
     result = {"policy": POLICY, "attribution_model": ATTRIBUTION, "orders": [], "ga4": [], "coverage": [], "latest_runs": []}
     with database() as cur:
         cur.execute("select id,source,external_id,data,published_at from marketing_content_items where organization_id=%s and source in ('facebook','instagram','shopify')", (org,))
         items = cur.fetchall()
-        # A published link can also be used in a promoted creative. Disqualify
-        # the exact tuple in both attribution paths, even for older resources.
-        ad_links = []
-        cur.execute("select to_regclass('marketing_meta_ads_resources') as resources")
-        if cur.fetchone()["resources"]:
-            from backend.campaign_evaluation import destinations
-            cur.execute("""select kind, data from marketing_meta_ads_resources
-                           where organization_id=%s and kind in ('ads','adsets','campaigns')""", (org,))
-            resources = {"ads": [], "adsets": [], "campaigns": []}
-            for resource in cur.fetchall():
-                resources[resource["kind"]].append(resource["data"])
-            ad_links = destinations(resources, [], "")
-        owned = owned_tags(items, ad_links)
+        from backend.organic_followup import saved_links, enquiry_totals
+        links = saved_links(cur, org)
+        for item in items:
+            item["registered"] = [r["url"] for r in links if str(r["item_id"]) == str(item["id"])]
+        result["tracking"] = []
+        owned = owned_tags(items, ad_destinations(cur, org), states=result["tracking"])
+        result["registered_links"] = [r for r in links if tuple(r["tags"]) in owned]
+        result["enquiries"] = enquiry_totals(cur, org, start, end)
         cur.execute("select * from marketing_commerce_coverage where organization_id=%s order by source,account", (org,))
         result["coverage"] = cur.fetchall()
         cur.execute("""select distinct on (source) source,status,records,message,finished_at

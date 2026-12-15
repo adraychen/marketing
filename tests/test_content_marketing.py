@@ -82,7 +82,7 @@ def test_meta_probes_preserve_zero_and_skip_retired_or_unavailable_fields():
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         metrics = content.facebook_metrics(client, "123_456", "fake", "v26.0")
-    assert metrics == {"post_media_view": {"organic": 24}, "post_media_view_organic": 24,
+    assert metrics == {"post_media_view": {"organic": 24}, "post_media_view_organic": 24, "ad_segments": {"non_ad": 24}, "breakdown": "is_from_ads",
                        "post_total_media_view_unique": 13, "post_clicks": 0}
     latest = facebook_latest([{"metrics": metrics, "observed_at": "2026-12-14"}], "photo")
     assert latest["post_media_view"] is None and latest["post_media_view_organic"] == 24

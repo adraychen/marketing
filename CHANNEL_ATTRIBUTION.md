@@ -1,13 +1,21 @@
 # Channel classification and attribution
 
-The reporting classifier uses version `2026-12-14.1`. It retains original UTMs and the
+The reporting classifier uses version `2026-12-15.1`. It retains original UTMs and the
 legacy Shopify label for audit. The storewide UTM counters indicate tag presence.
 Organic performance requires an exact, unique match to a published item, including
 its content identifier. GA4 session source, medium and campaign must agree with the
 manual tags, with the item already published at the start of the local day.
 Eligible Shopify orders use the last recorded visit and order creation time.
 
-Generated links use `okoo_organic` with medium `organic_social` for Facebook and
+Registered product links use a unique `okoo-post-` content identifier derived from
+the platform, post ID, optional campaign slug and destination. Each uses
+`okoo_organic` or `okoo_organic_<slug>`. A paid reuse of that content identifier
+blocks organic attribution. Test markers beginning with `okoo_test`, `okoo_owner`
+or `okoo-debug` in source, campaign, content or term exclude activity.
+Use [GA4 validation](https://developers.google.com/analytics/devguides/collection/protocol/ga4/validating-events)
+for payload checks. A successful validation does not ingest an event.
+
+Existing generated links use `okoo_organic` with medium `organic_social` for Facebook and
 Instagram, or `content` for a Shopify article. Builders reject advertising click IDs.
 A paid medium paired with the reserved organic campaign is ambiguous. The organic
 registry rejects duplicate owners, conflicting click identifiers and exact tuples
@@ -68,7 +76,7 @@ Apply both new migrations before running sync:
 
 Then deploy backend/frontend and run the existing content and Meta sync jobs for the desired lookback. The new GA4 channel job uses the existing CONTENT_GA4_PROPERTY_ID, CONTENT_GA4_TIMEZONE and Google read credentials. It is independent of AI/campaign-evaluation flags. The new Meta breakdown uses existing ads_read/ad-account authorization. A denied breakdown is reported, not solved by silently broadening permissions. No Shopify API fields, scopes, tracking installations, ad settings or budgets were changed.
 
-Instagram Organic intentionally requests no authentication. When needed, enable a supported professional-account authorization flow, verify the then-current permissions/metric support, and import account/content identifiers, publication timestamps and metric periods. Assign unique UTMs to future owned links before publication. Do not retroactively infer existing referrals as owned content.
+Instagram Organic uses the authorized professional-account catalog and Graph media insights. Only separately verified account distribution is eligible. Assign unique UTMs to future owned links before publication. Do not retroactively infer existing referrals as owned content.
 
 Live November Shopify/GA4 comparisons and platform availability are not verified locally without deployed credentials and migrations. Local tests use provider fixtures; live API/DB checks must be recorded separately. The new schema has not been applied to production by this task.
 

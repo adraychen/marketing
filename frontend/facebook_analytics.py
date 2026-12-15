@@ -161,7 +161,7 @@ def show_facebook_analytics(content_route, items, dates=None):
         rows = page_rows(data, start, end)
         overview, availability = st.tabs(("Page overview", "Data availability and manual entry"))
         with overview:
-            st.caption("Only verified organic Page video views are included. Manual organic figures are separate.")
+            st.caption("Organic 3-second video views cover the Facebook Page. Manual organic figures are separate.")
             series = defaultdict(list)
             for row in rows:
                 if row["basis"] == "day":
@@ -169,8 +169,9 @@ def show_facebook_analytics(content_route, items, dates=None):
             if series:
                 selection = st.selectbox("Trend", list(series),
                                          format_func=lambda key: f"{PAGE_MANUAL[key[1]][0]} · {key[0]} · {key[2]}")
-                st.line_chart([{"day": row["day"], "value": row["value"]} for row in series[selection]],
-                              x="day", y="value")
+                label = PAGE_MANUAL[selection[1]][0]
+                st.line_chart([{"day": row["day"], label: row["value"]} for row in series[selection]],
+                              x="day", y=label)
             table(rows)
             page_manual = manual_rows({**data, "manual": [row for row in data["manual"] if not row["item_id"]]},
                                       rows, {})
