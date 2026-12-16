@@ -87,7 +87,12 @@ Check actual source results. The scheduled worker can have different configurati
 from the API service. Match the enabled flags, IDs, version and credentials
 on both services. Check the explicit missing setting names in the source status.
 Missing non-ad evidence produces an incomplete Facebook insights result, even
-when discovery works. Keep credentials on the backend and worker.
+when discovery works. A numeric post view total and a successful breakdown
+response without a non-ad bucket leave post insights `partial`. The worker logs
+the affected count and continues without failing the job for that gap alone.
+The total stays diagnostic. A failed breakdown request, missing post data or
+another collector failure still causes a nonzero exit. Keep credentials on the
+backend and worker.
 
 For Facebook verify the Page ID, token and `read_insights` and `pages_read_engagement`.
 For a denied comments read, inspect Page access and

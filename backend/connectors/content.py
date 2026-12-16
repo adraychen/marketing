@@ -12,6 +12,7 @@ from google.auth.transport.requests import Request
 
 SHOPIFY_VERSION = "2026-10"
 META_METRICS = ("post_media_view", "post_total_media_view_unique", "post_clicks", "post_clicks_by_type")
+NO_NON_AD_BUCKET = "No explicit non-ad bucket returned"
 META_VIDEO_METRICS = ("total_video_views", "total_video_view_total_time", "total_video_avg_time_watched",
                       "total_video_retention_graph", "total_video_60s_excludes_shorter_views")
 META_REEL_METRICS = ("fb_reels_total_plays", "post_video_view_time", "post_video_avg_time_watched",
@@ -593,5 +594,5 @@ def facebook_metrics(client, post, token, version, *, availability=None, video_i
             states[split] = "Reported"
             break
         else:
-            states[split] = "No explicit non-ad bucket returned"
+            states[split] = NO_NON_AD_BUCKET
     return results

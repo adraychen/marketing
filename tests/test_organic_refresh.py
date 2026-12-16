@@ -206,6 +206,64 @@ def test_empty_breakdown_and_timeout_are_not_measurements():
     assert "timed out" in diagnostics["post_media_view"] and "secret" not in str(diagnostics)
 
 
+@pytest.mark.parametrize("second,exit_code", [
+    ("unsplit", 0), ("verified-zero", 0), ("denied", 1), ("timeout", 1),
+    ("rate-limit", 1), ("empty", 1), ("page-error", 1),
+])
+def test_worker_distinguishes_missing_facebook_segment_from_failed_requests(monkeypatch, second, exit_code):
+    org = "00000000-0000-0000-0000-000000000001"
+    monkeypatch.setattr(content_jobs, "MODE", "live")
+    monkeypatch.setenv("CONTENT_ORGANIZATION_ID", org)
+    monkeypatch.setenv("CONTENT_META_PAGE_ID", "42")
+    monkeypatch.setenv("CONTENT_META_PAGE_ACCESS_TOKEN", "fixture-token")
+    monkeypatch.setenv("CONTENT_META_API_VERSION", "v26.0")
+    posts = [dict(id=k, external_id=k, data={}, url=None) for k in ("42_1", "42_2")]
+
+    def reply(request):
+        params = request.url.params
+        case = second if "/42_2/" in request.url.path else "unsplit"
+        if params.get("fields", "").startswith(("comments", "reactions")):
+            return httpx.Response(400, json={"error": {"code": 10}})
+        if params.get("metric") != "post_media_view" or case == "empty":
+            return httpx.Response(200, json={"data": []})
+        value = 100
+        if "breakdown" in params:
+            if case == "timeout":
+                raise httpx.ReadTimeout("fixture-token", request=request)
+            if case == "denied":
+                return httpx.Response(403, json={"error": {"code": 200}})
+            if case == "rate-limit":
+                return httpx.Response(429, json={"error": {"code": 4}})
+            if case == "verified-zero":
+                value = {"false": 0, "true": 100}
+        return httpx.Response(200, json={"data": [{"name": "post_media_view", "values": [{"value": value}]}]})
+
+    db = MagicMock()
+    db.return_value.__enter__.return_value.fetchone.return_value = {"acquired": True}
+    client = httpx.Client(transport=httpx.MockTransport(reply))
+    with patch.object(content_jobs.httpx, "Client", return_value=client), patch.object(content_jobs, "database", db), \
+            patch.object(content_repository, "associate"), patch.object(content_jobs, "discovery", return_value=False), \
+            patch.object(content_jobs, "organic_destinations", return_value=False), \
+            patch.object(content_jobs, "page_insights", return_value=second == "page-error"), \
+            patch.object(content_repository, "read_items", return_value=posts), \
+            patch.object(content_repository, "write_snapshot") as write, patch.object(content_repository, "sync_status") as status:
+        assert content_jobs.main([], platforms={"facebook"}) == exit_code
+    assert status.call_args.args[1:3] == ("facebook_insights", "partial")
+    note = status.call_args.args[-1]
+    assert "Organic breakdown unavailable" in note and "fixture-token" not in note
+    assert "optional fields" in note
+    first = write.call_args_list[0].args[-1]
+    assert first["post_media_view"] == 100 and "post_media_view_organic" not in first
+    if second == "unsplit":
+        assert "2 of 2" in note
+    if second == "verified-zero":
+        assert "1 of 2" in note and write.call_args.args[-1]["post_media_view_organic"] == 0
+    if second == "denied":
+        assert "Graph 200" in note
+    if second == "empty":
+        assert write.call_count == 1
+
+
 def test_failed_facebook_refresh_retains_snapshot_and_redacts_provider_message():
     def denied(req):
         return httpx.Response(401, json={"error": {"code": 190, "message": "Bearer secret"}})

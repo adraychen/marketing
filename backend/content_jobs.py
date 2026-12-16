@@ -15,7 +15,8 @@ from psycopg2.errors import UndefinedTable, UndefinedColumn
 from backend.facebook_analytics import collect_page_metrics, unsupported_page_metrics, write_page_metrics
 from backend.config import MODE
 from backend.connectors.content import (
-    ContentError, analytics_reports, facebook_metrics, facebook_posts, facebook_video_reference, inspect_article,
+    NO_NON_AD_BUCKET, ContentError, analytics_reports, count_value, facebook_metrics, facebook_posts,
+    facebook_video_reference, inspect_article,
     response_data, search_article_url, search_property_sample, search_reports, shopify_articles, shopify_token,
 )
 from backend.repositories import database
@@ -181,6 +182,7 @@ def post_insights(client, org, page, token, version):
         return finish(org, "facebook_insights", "skipped", message="No published posts discovered.")
     records, failures, first_error = 0, 0, None
     restricted_fields = set()
+    missing_breakdowns = 0
     for post in posts:
         try:
             availability, diagnostics = {}, {}
@@ -198,10 +200,20 @@ def post_insights(client, org, page, token, version):
                 state for key, state in availability.items()
                 if key not in metrics and key not in optional_restrictions
             }
-            if errors or not metrics or "post_media_view_organic" not in metrics:
+            split_state = availability.get("post_media_view_organic")
+            if errors or not metrics:
                 failures += 1
                 first_error = first_error or next((diagnostics.get(k, v) for k, v in availability.items()
-                                                   if v in errors), "Organic breakdown unavailable for one or more posts.")
+                                                   if v in errors and k not in optional_restrictions),
+                                                  "No post metrics returned. Check post access or retry.")
+            elif "post_media_view_organic" not in metrics:
+                if split_state == NO_NON_AD_BUCKET and count_value(metrics.get("post_media_view")):
+                    # Both requests completed. The total is diagnostic only.
+                    missing_breakdowns += 1
+                else:
+                    failures += 1
+                    first_error = first_error or diagnostics.get("post_media_view_organic") or (
+                        "Facebook did not return a usable post views response.")
             # A failed import must not become the latest lifetime measurement.
             if metrics:
                 with database() as cur:
@@ -214,14 +226,16 @@ def post_insights(client, org, page, token, version):
         except SOURCE_ERRORS as exc:
             failures += 1
             first_error = first_error or message(exc)
-    status = "succeeded" if not failures else "partial" if records else "failed"
-    if not failures and not records:
-        first_error = "No reportable Meta metrics returned. See per-metric availability."
+    status = "failed" if not records else "partial" if failures or missing_breakdowns else "succeeded"
+    messages = [first_error] if first_error else []
+    if missing_breakdowns:
+        messages.append(f"Organic breakdown unavailable for {missing_breakdowns} of {records} imported posts.")
     if restricted_fields:
         fields = ", ".join(sorted(restricted_fields))
-        warning = f"Permission unavailable for optional fields: {fields}."
-        first_error = f"{first_error} {warning}" if first_error else warning
-    return finish(org, "facebook_insights", status, records, first_error)
+        messages.append(f"Permission unavailable for optional fields: {fields}.")
+    # Keep coverage partial in the dashboard, independently of the process exit.
+    finish(org, "facebook_insights", status, records, " ".join(messages) or None)
+    return bool(failures)
 
 
 def page_insights(client, org, page, token, version, days):
