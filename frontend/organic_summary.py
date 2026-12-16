@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import streamlit as st
 from backend.metrics import previous_period
-from backend.organic_scope import FB_VIEW, article_activity, social_metrics, local_day
+from backend.organic_scope import FB_VIEW, article_activity, social_metrics
 from frontend.client import call, APIError
 from frontend.views import table
 
@@ -11,15 +11,6 @@ from frontend.views import table
 def blog_rows(base, start, end):
     rows = call(f"{base}/content/organic-summary", params={"start": str(start), "end": str(end)})["rows"]
     return [r for r in rows if r.get("scope") == "organic"]
-
-
-def headline(rows, report, field):
-    matches = [row for row in rows if row["report"] == report and
-               (report == "gsc_page" or row.get("traffic_scope") == field)]
-    # Different GA4/GSC properties may measure the same traffic. Never add them.
-    if len(matches) != 1 or matches[0].get(field) is None:
-        return "—"
-    return f"{matches[0][field]:,.0f}"
 
 
 def post_total(rows, fields):
@@ -30,38 +21,6 @@ def post_total(rows, fields):
     if not values or any(type(value) not in (int, float) for value in values):
         return "—"
     return f"{sum(values):,.0f}"
-
-
-def show_overview(base, catalog, start, end, commerce_data=None):
-    runs = {row["source"]: row for row in catalog["sources"]}
-
-    def published(source):
-        items = [r for r in catalog["items"] if r["source"] == source and r.get("published_at")]
-        count = sum(start <= d <= end for r in items if (d := local_day(r["published_at"])))
-        return f"{count:,}" if items or runs.get(source, {}).get("status") == "succeeded" else "—"
-
-    try:
-        blog = blog_rows(base, start, end)
-        blog_status = "Reported data" if blog else "No reported data"
-    except APIError:
-        blog, blog_status = [], "Unavailable"
-    st.markdown("#### Shopify Blog")
-    table([{"Articles published": published("shopify"),
-            "Organic article views": headline(blog, "ga4_traffic", "article_views"),
-            "Organic landing sessions": headline(blog, "ga4_traffic", "landing_sessions"),
-            "Google search impressions": headline(blog, "gsc_page", "search_impressions"),
-            "Google search clicks": headline(blog, "gsc_page", "search_clicks"),
-            "Data status": blog_status}])
-    st.caption("GA4 organic article views and landing sessions, Search Console search impressions and clicks. "
-               "Metrics cover reported dates in the selected period. Published counts use Toronto dates. "
-               "— means unavailable or multiple reporting properties. Article details are under Organic Marketing → Shopify Blog.")
-
-    st.markdown("#### Posts and Reels published")
-    from frontend.organic_conversions import outcomes
-    table([{"Platform": name, "Content published": published(name.lower()), **outcomes(commerce_data or {}, name)}
-           for name in ("Facebook", "Instagram")], download_name=f"organic-social-{start}-{end}.csv")
-    st.caption("Tagged purchases use the selected dates. GA4 and Shopify may count the same sale. No matched tags means attribution is unknown.")
-    st.caption("See Reports & AI Insights → Content performance for verified organic lifetime observations.")
 
 
 def article_row(item, daily):

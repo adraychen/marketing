@@ -5,12 +5,14 @@ import streamlit as st
 
 from backend.metrics import previous_period, ratio, summarize
 from frontend.client import APIError, call
-from frontend.commerce import show_commerce
+from frontend.commerce import load_commerce
 from frontend.meta_ads import load_report as load_meta_report, totals as meta_totals, platform_summary
 from frontend.views import coverage, number, period_rows, table
 
+OVERVIEW_VERSION = "overview-2026-12-15.1"
 
-def google_rows(base, start, end):
+
+def google_rows(base, start, end, *, overview=False):
     prior_start, prior_end = previous_period(start, end)
     for account in call(f"{base}/accounts"):
         row = {"Platform": "Google Ads", "Account": account["name"], "Currency": account["currency"]}
@@ -25,6 +27,9 @@ def google_rows(base, start, end):
         currency = account["currency"]
         totals = summarize(current, currency) if current or complete else {}
         prior = summarize(previous, currency) if coverage(account, prior_start, prior_end) else {}
+        if overview:
+            row.update(timezone=account.get("timezone"), daily=current,
+                       synced_from=account.get("synced_from"), synced_through=account.get("synced_through"))
         yield {**row, "Status": "Imported" if complete else "Partial coverage" if current else "No imported data",
                "Spend": totals.get("spend"), "Previous spend": prior.get("spend"),
                "Impressions": totals.get("impressions"), "Clicks": totals.get("clicks"),
@@ -120,9 +125,13 @@ def show_paid_summary(rows, meta_platform_rows=None, *, budget=False):
 
 
 def show_marketing_overview(base, mode, *, paid_only=False):
-    st.title("All Paid" if paid_only else "Marketing Performance")
+    if not paid_only:
+        from frontend.overview import show
+        return show(base, mode)
+    st.title("All Paid")
     today = datetime.now(ZoneInfo("America/Toronto")).date()
-    dates = st.date_input("Reporting dates", (today - timedelta(days=30), today - timedelta(days=1)),
+    initial = st.session_state.pop("paid-window:" + base, (today - timedelta(days=30), today - timedelta(days=1)))
+    dates = st.date_input("Reporting dates", initial,
                           max_value=today - timedelta(days=1), key=f"overview-dates:{base}:{paid_only}")
     if len(dates) != 2:
         st.info("Select a start and end date.")
@@ -134,16 +143,26 @@ def show_marketing_overview(base, mode, *, paid_only=False):
     prior_start, prior_end = previous_period(start, end)
     st.caption(f"{start} to {end} · Previous period {prior_start} to {prior_end}. "
                "Google Ads dates follow each account's reporting time zone.")
-    if not paid_only:
-        commerce_data = show_commerce(base, start, end, prior_start, prior_end)
-    else:
-        from frontend.commerce import load_commerce
-        commerce_data = load_commerce(base, start, end)
-    meta = {}
-
+    commerce_data = load_commerce(base, start, end)
     st.subheader("Paid advertising")
-    rows = list(google_rows(base, start, end))
-    meta_platform_rows = None
+    rows, meta_platform_rows, meta = paid_sources(base, mode, start, end)
+    show_paid_summary(rows, meta_platform_rows, budget=True)
+    from frontend.organic_conversions import paid_evidence
+    evidence = paid_evidence(meta, commerce_data, start, end)
+    if evidence:
+        with st.expander("Check Meta purchases against website tags"):
+            st.caption("Each source credits purchases independently. Website tags can name a different platform from the ad placement. Do not add these rows together. Shopify dates show the first order for each tag group.")
+            table(evidence, download_name=f"paid-attribution-{start}-{end}.csv")
+
+
+def paid_sources(base, mode, start, end, *, overview=False):
+    """Use identical account totals and placement definitions on both pages."""
+    prior_start, prior_end = previous_period(start, end)
+    meta, meta_platform_rows = {}, None
+    try:
+        rows = list(google_rows(base, start, end, overview=overview))
+    except APIError as exc:
+        rows = [{"Platform": "Google Ads", "Status": str(exc)}]
     if not rows:
         rows.append({"Platform": "Google Ads", "Status": "No account connected"})
     try:
@@ -152,14 +171,18 @@ def show_marketing_overview(base, mode, *, paid_only=False):
         if meta["account"]:
             account = meta["account"]
             metrics = meta_totals(meta)
-            prior = meta_totals(load_meta_report(base,prior_start,prior_end))
+            prior = {} if overview else meta_totals(load_meta_report(base, prior_start, prior_end))
             rows.append({"Platform":"Meta Ads", "Account":account["data"]["name"],
                          "Currency":account["data"]["currency"],
                          "Status":"Stale import" if meta["stale"] else "Imported" if meta["coverage"] else "Partial coverage",
-                         "Spend":metrics["spend"],"Previous spend":prior["spend"],
+                         "Spend":metrics["spend"],"Previous spend":prior.get("spend"),
                          "Impressions":metrics["impressions"],"Clicks":metrics["clicks"],
-                         "Previous clicks":prior["clicks"],"Meta website purchases":metrics["website_purchases"],
+                         "Previous clicks":prior.get("clicks"),"Meta website purchases":metrics["website_purchases"],
                          "Meta website purchase value":metrics["website_purchase_value"],"Meta website ROAS":metrics["website_roas"]})
+            if overview:
+                rows[-1].update(daily=meta["daily"], timezone=account["data"].get("timezone_name"),
+                                synced_from=account.get("synced_from"), synced_through=account.get("synced_through"),
+                                synced_at=account.get("synced_at"), api_version=account["data"].get("api_version"))
         else:
             rows.append({"Platform":"Meta Ads","Status":"No successful paid import yet"})
     except APIError as exc:
@@ -181,31 +204,23 @@ def show_marketing_overview(base, mode, *, paid_only=False):
                          "Status": "Stale import" if data["stale"] else "Imported" if data["coverage"] else "Partial coverage",
                          "Spend": values["spend"], "Impressions": values["impressions"], "Clicks": values["clicks"],
                          "ChatGPT goal conversions": values["conversions"], "ChatGPT attributed sales": values["order_created_attributed_sales"]})
+            if overview:
+                rows[-1].update(daily=data["daily"], timezone=data["account"].get("timezone"),
+                                synced_at=data.get("synced_at"))
         else:
             rows.append({"Platform": "ChatGPT Ads", "Status": "No successful import yet"})
-    except APIError:
-        rows.append({"Platform": "ChatGPT Ads", "Status": "Not connected or migration needed"})
+    except APIError as exc:
+        rows.append({"Platform": "ChatGPT Ads", "Status": str(exc) if overview else "Not connected or migration needed"})
     try:
         from frontend.reddit_ads import load as load_reddit, summary_rows as reddit_summary
-        reddit = reddit_summary(load_reddit(base, start, end))
+        report = load_reddit(base, start, end)
+        reddit = reddit_summary(report)
+        if overview:
+            for row, account in zip(reddit, report["accounts"]):
+                row.update(timezone="UTC", synced_at=account["account"]["data"].get("synced_at"),
+                           daily=[{"day": d["day"], "spend": d["metrics"].get("spend")}
+                                  for d in account["daily"] if d["breakdown"] == "base"])
         rows.extend(reddit or [{"Platform": "Reddit Ads", "Status": "Not connected"}])
-    except APIError:
-        rows.append({"Platform": "Reddit Ads", "Status": "Not connected or migration needed"})
-    show_paid_summary(rows, meta_platform_rows, budget=paid_only)
-    from frontend.organic_conversions import paid_evidence
-    evidence = paid_evidence(meta, commerce_data, start, end)
-    if evidence:
-        with st.expander("Check Meta purchases against website tags"):
-            st.caption("Each source credits purchases independently. Website tags can name a different platform from the ad placement. Do not add these rows together. Shopify dates show the first order for each tag group.")
-            table(evidence, download_name=f"paid-attribution-{start}-{end}.csv")
-    if paid_only:
-        return
-
-    st.subheader("Organic marketing")
-    try:
-        catalog = call(f"{base}/content")
     except APIError as exc:
-        st.warning(str(exc))
-        return
-    from frontend.organic_summary import show_overview
-    show_overview(base, catalog, start, end, commerce_data)
+        rows.append({"Platform": "Reddit Ads", "Status": str(exc) if overview else "Not connected or migration needed"})
+    return rows, meta_platform_rows, meta

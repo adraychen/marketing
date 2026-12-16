@@ -39,7 +39,8 @@ async def invalid_request(_request, _exc):
 
 @app.get("/health")
 def health():
-    return {"mode": MODE, "organic_policy": POLICY_VERSION, "review_ai": MODE == "live" and review_ai_enabled()}
+    return {"mode": MODE, "organic_policy": POLICY_VERSION, "overview_version": "overview-2026-12-15.1",
+            "review_ai": MODE == "live" and review_ai_enabled()}
 
 
 @app.post("/auth/login")
@@ -71,14 +72,14 @@ def member(org: str, user=Depends(current_user)):
 
 
 @app.get("/orgs/{org}/commerce")
-def commerce_report(org: str, start: date, end: date, _member=Depends(member)):
+def commerce_report(org: str, start: date, end: date, _member=Depends(member), overview: bool = False):
     if start > end or end - start > timedelta(days=365):
         raise HTTPException(422, "Choose a valid date range of up to 366 days.")
     if MODE == "demo":
         return {"orders": [], "ga4": [], "coverage": [], "policy": commerce.POLICY,
                 "attribution_model": commerce.ATTRIBUTION}
     try:
-        result = commerce.summary(org, start, end)
+        result = commerce.summary(org, start, end, overview=overview)
     except UndefinedTable:
         raise HTTPException(503, "Apply the commerce metrics migration and run commerce sync.") from None
     return result
@@ -92,16 +93,18 @@ def content_catalog(org: str, _member=Depends(member)):
 
 
 @app.get("/orgs/{org}/content/organic-summary")
-def organic_summary(org: str, start: date, end: date, _member=Depends(member)):
+def organic_summary(org: str, start: date, end: date, _member=Depends(member), overview: bool = False):
     if start > end or end - start > timedelta(days=365):
         raise HTTPException(422, "Choose a valid date range of up to 366 days.")
     if MODE == "demo":
         return {"rows": []}
     try:
-        rows = content_repository.organic_summary(org, start, end)
+        result = {"rows": content_repository.organic_summary(org, start, end)}
+        if overview:
+            result["social"] = content_repository.social_coverage(org, start, end)
+        return result
     except UndefinedTable:
         raise HTTPException(503, "Organic performance data has not been set up.") from None
-    return {"rows": rows}
 
 
 @app.get("/orgs/{org}/content/organic-post-summary")

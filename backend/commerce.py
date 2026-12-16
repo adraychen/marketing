@@ -243,7 +243,7 @@ def ad_destinations(cur, org):
     return ad_links
 
 
-def summary(org, start, end):
+def summary(org, start, end, *, overview=False):
     result = {"policy": POLICY, "attribution_model": ATTRIBUTION, "orders": [], "ga4": [], "coverage": [], "latest_runs": []}
     with database() as cur:
         cur.execute("select id,source,external_id,data,published_at from marketing_content_items where organization_id=%s and source in ('facebook','instagram','shopify')", (org,))
@@ -268,6 +268,21 @@ def summary(org, start, end):
             if not row["complete"]:
                 continue
             if row["source"] == "shopify_orders":
+                if overview:
+                    # Group the same eligible orders by their local creation day.
+                    # Look beyond the selection only inside verified import coverage.
+                    cur.execute("""select (created_at at time zone %s)::date as day, currency,
+                                          sum(amount) as revenue, count(*) as purchases
+                                   from marketing_shopify_orders
+                                   where organization_id=%s and shop=%s and eligible
+                                     and (created_at at time zone %s)::date between %s and %s
+                                   group by 1,2 order by 1""",
+                                (row["timezone"], org, row["account"], row["timezone"],
+                                 row["start_day"], row["end_day"]))
+                    days = cur.fetchall()
+                    row["last_eligible_order"] = days[-1]["day"] if days else None
+                    result.setdefault("sales_daily", []).extend(
+                        dict(r, shop=row["account"]) for r in days if start <= r["day"] <= end)
                 cur.execute("""select channel as stored_channel,utm,currency,min(created_at) as first_order_at,count(*) as purchases,sum(amount) as revenue,
                                count(*) filter (where attributed) as attributed_purchases,
                                sum(case when attributed then amount else 0 end) as attributed_revenue
@@ -284,6 +299,13 @@ def summary(org, start, end):
                     result["orders"].append({"shop": row["account"], "currency": row["currency"], "channel": "No eligible orders",
                                               "purchases": 0, "revenue": 0, "attributed_purchases": 0, "attributed_revenue": 0})
             if row["source"] == "ga4_store":
+                if overview:
+                    cur.execute("""select day, sum((metrics->>'sessions')::numeric) as sessions
+                                   from marketing_ga4_store_daily where organization_id=%s and property_id=%s
+                                   and day between %s and %s group by day order by day""",
+                                (org, row["account"], start, end))
+                    result.setdefault("sessions_daily", []).extend(
+                        dict(r, property_id=row["account"]) for r in cur.fetchall())
                 cur.execute("""select source,medium,campaign,sum((metrics->>'sessions')::numeric) as sessions,
                               sum((metrics->>'itemViewEvents')::numeric) as product_views,
                               sum((metrics->>'addToCarts')::numeric) as add_to_carts,

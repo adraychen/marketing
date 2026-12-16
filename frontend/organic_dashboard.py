@@ -72,7 +72,8 @@ def show(base, analysis=False, org_id=None, can_edit=False):
     period = st.radio("Date range", ("7 days", "30 days", "90 days", "Custom"), index=1,
                       horizontal=True, key=f"organic-range:{base}")
     if period == "Custom":
-        dates = st.date_input("Start and end", (end - timedelta(days=29), end), max_value=today,
+        initial = st.session_state.pop("organic-window:" + base, (end - timedelta(days=29), end))
+        dates = st.date_input("Start and end", initial, max_value=today,
                               key=f"organic-dates:{base}")
         if len(dates) != 2:
             st.info("Select a start and end date.")
@@ -221,6 +222,8 @@ def show(base, analysis=False, org_id=None, can_edit=False):
     table(rows, download_name=f"{prefix}-strict-{platform}-{selected or 'all'}-{mode.replace(' ', '-')}-{publication.replace(' ', '-')}-{start}-{end}{suffix}.csv")
     if not analysis:
         from frontend.enquiries import tools
+        from frontend.boosts import show as show_boosts
+        show_boosts(base, rows, start, end)
         tools(base, items, selected, platform, start, end, can_edit, commerce)
     if analysis and selected is not None and selected in details and not st.session_state.get(tools_key, False):
         from frontend.content_marketing import external_link, show_article, show_facebook

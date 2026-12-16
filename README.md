@@ -137,7 +137,11 @@ Facebook and Shopify run status is recorded per source and organization. To chan
 
 For TikTok Ads, set TIKTOK_ADS_ORGANIZATION_ID, TIKTOK_ADS_ADVERTISER_ID, and TIKTOK_ADS_ACCESS_TOKEN on the FastAPI backend. Each backend deployment supports one configured TikTok advertiser for the specified organization. Store the access token as a secret with reporting access.
 
-## Marketing Performance overview
+## Overview
+
+Overview defaults to the last 30 completed Toronto days. Choose 7, 30, 90 or custom dates. Store sales and orders use Shopify order creation dates. Website sessions use the store-wide GA4 report once. Spend uses account delivery once per currency, including boosts. The daily chart leaves gaps when observations are missing. Percentage changes require comparable, covered periods.
+
+The five-column summaries separate GA4 channel sessions from eligible Shopify last-visit orders. Content counts follow publication dates. Visits and orders can come from older posts. Open Paid Ads or Organic Marketing to carry the dates into the detailed report. On Organic Marketing, the optional boost comparison uses matching platform media IDs and never adds delivery to account totals. Source history and definitions are collapsed on Overview.
 
 Organic Marketing requires verified organic scope per measurement. Facebook post views use only the explicit non-ad segment. Page video views have a separate definition. Website attribution requires eligible organic evidence. See [Organic reporting](ORGANIC_DASHBOARD.md) and [channel attribution](CHANNEL_ATTRIBUTION.md) for exact rules.
 
@@ -199,7 +203,7 @@ Meta campaign performance and exports include a source-labeled funnel, product-l
 
 Paid overview includes Spend, Impressions, Clicks, CTR, Avg. CPC, Conversions and Data status. Conversions mean Google Ads conversions, Meta website purchases, or ChatGPT goal conversions respectively; do not sum them across platforms or treat them as unique Shopify orders. Exports include corresponding platform dashboard-metric tables, with currency and coverage status. Ratios in exports are fractions.
 
-Organic overview separates Shopify Blog from Facebook and Instagram. Shopify Blog shows organic GA4 article views and landing sessions alongside Search Console clicks and impressions. Organic social performance excludes combined totals, including those from posts published during a period with no ad spend.
+Organic Marketing separates Shopify Blog from Facebook and Instagram. Shopify Blog shows organic GA4 article views and landing sessions alongside Search Console clicks and impressions. Organic social performance excludes combined totals, including those from posts published during a period with no ad spend.
 
 Exports reuse the article-table aggregation and include the Facebook lifetime cohort summary. Export selections still apply: match dates, accounts, campaigns and content to compare with the dashboard. Missing data stays unavailable, and incomplete coverage is not silently filled with zeros. Existing detailed evidence remains in exports. These display/export changes require deployment but no database migration.
 

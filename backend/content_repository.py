@@ -180,6 +180,35 @@ def organic_summary(org, start, end):
     return result
 
 
+def social_coverage(org, start, end):
+    """Report evidence availability only. Lifetime values are never period totals."""
+    from backend.organic_scope import FB_VIEW, IG_ORGANIC, social_metrics
+    with database() as cur:
+        cur.execute("""
+            select i.source, i.external_id, s.observed_at, s.api_version, s.metrics
+            from marketing_content_items i left join marketing_content_metric_snapshots s
+                on s.organization_id=i.organization_id and s.item_id=i.id
+                and (s.observed_at at time zone 'America/Toronto')::date <= %s
+            where i.organization_id=%s and i.source in ('facebook','instagram')
+                and (i.published_at at time zone 'America/Toronto')::date between %s and %s
+            order by s.observed_at desc nulls last
+        """, (end, org, start, end))
+        # The detailed report retains the most recent verified sample per
+        # metric, even when the latest attempt did not return every metric.
+        items = {}
+        for row in cur.fetchall():
+            source, identifier = row["source"], row["external_id"]
+            key = (source, identifier)
+            if key not in items:
+                items[key] = {"source": source, "external_id": identifier,
+                              "expected": sorted(IG_ORGANIC) if source == "instagram" else [FB_VIEW],
+                              "verified": set(), "observed_at": row["observed_at"], "api_version": row["api_version"]}
+            verified = items[key]["verified"]
+            if len(verified) < len(items[key]["expected"]):
+                verified.update(social_metrics(source, row))
+        return [{**item, "verified": sorted(item["verified"])} for item in items.values()]
+
+
 def organic_post_summary(org, start, end):
     """One latest observation per Facebook item published in the Toronto date cohort."""
     with database() as cur:

@@ -60,10 +60,17 @@ def test_demo_launch_and_all_pages(tmp_path, monkeypatch):
 
         app = AppTest.from_file(str(root / "frontend" / "app.py"), default_timeout=20).run()
         assert not app.exception and not app.error
-        assert app.title[0].value == "Marketing Performance"
-        assert any(metric.label == "Shopify paid orders" and metric.value == "Not available" for metric in app.metric)
-        app.sidebar.radio[0].set_value("Paid Advertising").run()
+        assert app.title[0].value == "Overview"
+        assert [metric.label for metric in app.metric] == [
+            "Store sales", "Store orders", "Advertising spend", "Website sessions"]
+        assert app.metric[1].value == "Unavailable"
+        assert all(not section.proto.expanded for section in app.expander)
+        assert {"View Paid Ads", "View Organic Marketing"} <= {b.label for b in app.button}
+        next(w for w in app.radio if w.label == "Reporting period").set_value("7 days").run()
+        next(b for b in app.button if b.label == "View Paid Ads").click().run()
         assert app.title[0].value == "All Paid"
+        start, end = app.date_input[0].value
+        assert (end - start).days == 6
         next(widget for widget in app.radio if widget.label == "Paid platform").set_value("Meta Ads").run()
         assert any("not connected" in item.value for item in app.info)
         next(widget for widget in app.radio if widget.label == "Paid platform").set_value("Google Ads").run()
@@ -85,9 +92,12 @@ def test_demo_launch_and_all_pages(tmp_path, monkeypatch):
         save.click().run()
         assert app.success[0].value == "Draft saved."
 
-        app.sidebar.radio[0].set_value("Organic Marketing").run()
+        app.sidebar.radio[0].set_value("Overview").run()
+        next(w for w in app.radio if w.label == "Reporting period").set_value("7 days").run()
+        next(b for b in app.button if b.label == "View Organic Marketing").click().run()
         assert not app.exception and not app.error
         assert app.title[0].value == "Organic Marketing"
+        assert tuple(app.date_input[0].value) == (start, end)
         assert next(w for w in app.radio if w.label == "Content performance basis").value == "Lifetime Performance"
         cutoff = next(w for w in app.radio if w.label == "Lifetime observation")
         assert cutoff.value == "Through selected end date"
