@@ -62,11 +62,12 @@ def test_demo_launch_and_all_pages(tmp_path, monkeypatch):
         assert not app.exception and not app.error
         assert app.title[0].value == "Overview"
         assert [metric.label for metric in app.metric] == [
-            "Store sales", "Store orders", "Advertising spend", "Website sessions"]
+            "Store Sales", "Store Orders", "Website Visits (GA4)", "Advertising Spend",
+            "Store Conversion Rate", "Blended Cost per Order"]
         assert app.metric[1].value == "Unavailable"
         assert all(not section.proto.expanded for section in app.expander)
         assert {"View Paid Ads", "View Organic Marketing"} <= {b.label for b in app.button}
-        next(w for w in app.radio if w.label == "Reporting period").set_value("7 days").run()
+        next(w for w in app.radio if w.label == "Reporting period").set_value("Last 7 days").run()
         next(b for b in app.button if b.label == "View Paid Ads").click().run()
         assert app.title[0].value == "All Paid"
         start, end = app.date_input[0].value
@@ -93,7 +94,7 @@ def test_demo_launch_and_all_pages(tmp_path, monkeypatch):
         assert app.success[0].value == "Draft saved."
 
         app.sidebar.radio[0].set_value("Overview").run()
-        next(w for w in app.radio if w.label == "Reporting period").set_value("7 days").run()
+        next(w for w in app.radio if w.label == "Reporting period").set_value("Last 7 days").run()
         next(b for b in app.button if b.label == "View Organic Marketing").click().run()
         assert not app.exception and not app.error
         assert app.title[0].value == "Organic Marketing"

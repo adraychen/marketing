@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import math
@@ -243,9 +244,9 @@ def ad_destinations(cur, org):
     return ad_links
 
 
-def summary(org, start, end, *, overview=False):
+def summary(org, start, end, *, overview=False, cursor=None, daily_start=None):
     result = {"policy": POLICY, "attribution_model": ATTRIBUTION, "orders": [], "ga4": [], "coverage": [], "latest_runs": []}
-    with database() as cur:
+    with (nullcontext(cursor) if cursor is not None else database()) as cur:
         cur.execute("select id,source,external_id,data,published_at from marketing_content_items where organization_id=%s and source in ('facebook','instagram','shopify')", (org,))
         items = cur.fetchall()
         from backend.organic_followup import saved_links, enquiry_totals
@@ -265,12 +266,13 @@ def summary(org, start, end, *, overview=False):
         for row in result["coverage"]:
             row["complete"] = row["start_day"] <= start <= end <= row["end_day"]
             row["stale"] = datetime.now(timezone.utc) - row["collected_at"] > timedelta(hours=48)
-            if not row["complete"]:
+            if not row["complete"] and not overview:
                 continue
             if row["source"] == "shopify_orders":
                 if overview:
                     # Group the same eligible orders by their local creation day.
-                    # Look beyond the selection only inside verified import coverage.
+                    # The latest import interval describes certainty about empty days.
+                    # It must never restrict access to retained eligible orders.
                     cur.execute("""select (created_at at time zone %s)::date as day, currency,
                                           sum(amount) as revenue, count(*) as purchases
                                    from marketing_shopify_orders
@@ -278,11 +280,11 @@ def summary(org, start, end, *, overview=False):
                                      and (created_at at time zone %s)::date between %s and %s
                                    group by 1,2 order by 1""",
                                 (row["timezone"], org, row["account"], row["timezone"],
-                                 row["start_day"], row["end_day"]))
+                                 min(daily_start or start, row["start_day"]), max(end, row["end_day"])))
                     days = cur.fetchall()
                     row["last_eligible_order"] = days[-1]["day"] if days else None
                     result.setdefault("sales_daily", []).extend(
-                        dict(r, shop=row["account"]) for r in days if start <= r["day"] <= end)
+                        dict(r, shop=row["account"]) for r in days if (daily_start or start) <= r["day"] <= end)
                 cur.execute("""select channel as stored_channel,utm,currency,min(created_at) as first_order_at,count(*) as purchases,sum(amount) as revenue,
                                count(*) filter (where attributed) as attributed_purchases,
                                sum(case when attributed then amount else 0 end) as attributed_revenue
@@ -295,7 +297,7 @@ def summary(org, start, end, *, overview=False):
                 result["orders"].extend({**entry, **classify(entry["utm"], owned, occurred_at=entry["first_order_at"]), "shop": row["account"],
                                          "measurement_source": "Shopify canonical orders",
                                          "timezone": row["timezone"], "start": start, "end": end} for entry in rows)
-                if not rows:
+                if not rows and row["complete"]:
                     result["orders"].append({"shop": row["account"], "currency": row["currency"], "channel": "No eligible orders",
                                               "purchases": 0, "revenue": 0, "attributed_purchases": 0, "attributed_revenue": 0})
             if row["source"] == "ga4_store":
@@ -303,7 +305,7 @@ def summary(org, start, end, *, overview=False):
                     cur.execute("""select day, sum((metrics->>'sessions')::numeric) as sessions
                                    from marketing_ga4_store_daily where organization_id=%s and property_id=%s
                                    and day between %s and %s group by day order by day""",
-                                (org, row["account"], start, end))
+                                (org, row["account"], daily_start or start, end))
                     result.setdefault("sessions_daily", []).extend(
                         dict(r, property_id=row["account"]) for r in cur.fetchall())
                 cur.execute("""select source,medium,campaign,sum((metrics->>'sessions')::numeric) as sessions,
@@ -327,7 +329,7 @@ def summary(org, start, end, *, overview=False):
     result["channel_coverage"] = channel_coverage(result)
     result["channel_comparison"] = comparisons(result)
     result["comparison_note"] = ("Same requested dates; Shopify order-creation dates and GA4 session attribution use their reported time zones. "
-                                 "Do not add or force-match purchases or revenue across sources. Shopify has no imported traffic sessions; "
+                                 "Do not add or force-match purchases or revenue across sources. Order attribution uses Shopify visit tags; "
                                  "unready journeys and missing UTMs remain unattributed. The separate GA4 channel evidence table retains manual UTMs; "
                                  "it is another view of sessions, not additional sessions to add to storewide totals.")
     return result

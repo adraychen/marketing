@@ -25,7 +25,7 @@ an Instagram sale. Never add provider-attributed purchases to canonical Shopify 
 
 ## Audit findings
 
-- Shopify imports eligible completed orders and last recorded visit UTMs; it does not import Shopify traffic sessions or untagged referrer domains. Unready/missing journeys cannot establish a channel. Canonical eligibility, refund policy, currency and order-creation dates remain unchanged.
+- Shopify channel attribution uses eligible orders and last recorded visit UTMs. The separate Overview session import contains daily counts without channel or referrer dimensions. Unready/missing journeys cannot establish a channel. Canonical eligibility, refund policy, currency and order-creation dates remain unchanged.
 - The legacy Shopify classifier grouped Google organic with Shopify Blog, combined Facebook/Instagram paid, and treated Facebook organic_social tags alone as owned organic traffic. The reporting projection corrects these labels while retaining the legacy label and original UTMs for audit.
 - Storewide GA4 previously retained session source/medium/campaign but not manual content/term tags. It already included Instagram referral sessions; the missing distinction was classification, not proof of Instagram content publication.
 - Google Ads reports its own campaign inventory and conversions. Its campaign type remains authoritative: a `google / cpc` website label is not evidence that every Google Ads campaign is Search.
@@ -65,7 +65,7 @@ Reconciliation flags platform/unbroken discrepancies when comparable metrics are
 
 UI and exports show channel coverage, provider-specific outcomes, original attribution and classification version. Google Ads, Facebook content and Meta platform sections also carry their own coverage/limitations. An excluded report source is marked unavailable for that export; its data is not fetched. States distinguish reported numeric zero, unavailable metrics, disconnected reporting sources and untracked owned content. Absence of a channel row is not proof of zero activity.
 
-The Shopify/GA4 comparison uses identical requested date ranges and shows time zone and currency. It preserves independent purchase/revenue measurements. Consent, attribution model, refunds, identity, reporting lag and local date boundaries can produce differences; no values are forced to match. Shopify traffic-session comparison is unavailable because the existing Shopify importer collects orders, not Shopify Analytics sessions.
+The Shopify/GA4 comparison uses identical requested date ranges and shows time zone and currency. It preserves independent purchase/revenue measurements. Consent, attribution model, refunds, identity, reporting lag and local date boundaries can produce differences; no values are forced to match. The separate Shopify conversion dataset provides storewide sessions only. It cannot supply channel comparisons.
 
 ## Deployment and remaining setup
 

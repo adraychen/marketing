@@ -53,11 +53,11 @@ def app():
     ready = (getattr(organic_dashboard, "RENDERER_VERSION", None) == release
              and health.get("organic_policy") == release)
     overview_ready = (getattr(marketing_overview, "OVERVIEW_VERSION", None) ==
-                      health.get("overview_version") == "overview-2026-12-15.1")
+                      health.get("overview_version") == "overview-2026-12-16.1")
     if mode == "live" and not ready:
         st.warning("Organic reporting is updating. Wait for both services to finish deploying and restart the Streamlit app if this persists.")
     if mode == "live" and ready and not st.session_state.get("token"):
-        st.caption("Reporting version · " + release + (" · Overview 1" if overview_ready else " · Overview updating"))
+        st.caption("Reporting version · " + release + (" · Overview 2" if overview_ready else " · Overview updating"))
     if mode == "live" and not st.session_state.get("token"):
         sign_in()
         return

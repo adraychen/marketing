@@ -1,5 +1,5 @@
 from collections import defaultdict
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 from backend.organic_scope import article_activity, organic_post
 from contextvars import ContextVar
@@ -180,18 +180,19 @@ def organic_summary(org, start, end):
     return result
 
 
-def social_coverage(org, start, end):
-    """Report evidence availability only. Lifetime values are never period totals."""
+def social_coverage(org, start, end, *, cursor=None, samples=False):
+    """Publication cohort. Optionally include independently verified lifetime samples."""
     from backend.organic_scope import FB_VIEW, IG_ORGANIC, social_metrics
-    with database() as cur:
+    with (nullcontext(cursor) if cursor is not None else database()) as cur:
         cur.execute("""
             select i.source, i.external_id, s.observed_at, s.api_version, s.metrics
             from marketing_content_items i left join marketing_content_metric_snapshots s
                 on s.organization_id=i.organization_id and s.item_id=i.id
+                and s.observed_at >= i.published_at
                 and (s.observed_at at time zone 'America/Toronto')::date <= %s
             where i.organization_id=%s and i.source in ('facebook','instagram')
                 and (i.published_at at time zone 'America/Toronto')::date between %s and %s
-            order by s.observed_at desc nulls last
+            order by s.observed_at desc nulls last, s.api_version desc
         """, (end, org, start, end))
         # The detailed report retains the most recent verified sample per
         # metric, even when the latest attempt did not return every metric.
@@ -205,7 +206,11 @@ def social_coverage(org, start, end):
                               "verified": set(), "observed_at": row["observed_at"], "api_version": row["api_version"]}
             verified = items[key]["verified"]
             if len(verified) < len(items[key]["expected"]):
-                verified.update(social_metrics(source, row))
+                values = social_metrics(source, row)
+                if samples:
+                    for name, value in values.items():
+                        items[key].setdefault("samples", {}).setdefault(name, (value, row["observed_at"]))
+                verified.update(values)
         return [{**item, "verified": sorted(item["verified"])} for item in items.values()]
 
 

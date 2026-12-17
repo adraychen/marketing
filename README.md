@@ -139,9 +139,13 @@ For TikTok Ads, set TIKTOK_ADS_ORGANIZATION_ID, TIKTOK_ADS_ADVERTISER_ID, and TI
 
 ## Overview
 
-Overview defaults to the last 30 completed Toronto days. Choose 7, 30, 90 or custom dates. Store sales and orders use Shopify order creation dates. Website sessions use the store-wide GA4 report once. Spend uses account delivery once per currency, including boosts. The daily chart leaves gaps when observations are missing. Percentage changes require comparable, covered periods.
+Overview calls `GET /orgs/{org}/overview?start=YYYY-MM-DD&end=YYYY-MM-DD`. Both bounds are inclusive. The last 30 completed Toronto dates are selected by default. Choose 7, 30, 90 or custom dates. Lifetime omits start and reads from the earliest retained fact or import window. Detail links carry up to 366 days. One read-only snapshot supplies the page without contacting source APIs. The synchronization panel separates stored history, selected-date coverage and the latest attempt. Ads use account dates, with UTC days for Reddit.
 
-The five-column summaries separate GA4 channel sessions from eligible Shopify last-visit orders. Content counts follow publication dates. Visits and orders can come from older posts. Open Paid Ads or Organic Marketing to carry the dates into the detailed report. On Organic Marketing, the optional boost comparison uses matching platform media IDs and never adds delivery to account totals. Source history and definitions are collapsed on Overview.
+The order import window bounds confirmed empty days. A wider selection still includes stored eligible orders and flags partial coverage. Storewide GA4 sessions use the daily store report once. Blank dates are gaps. Comparisons require both equal-length periods to be covered. Spend uses CAD Google campaigns, unbroken Meta ads including boosts, Reddit base observations and connected ChatGPT Ads. Meta placement rows must reconcile by ad and day before display. Hover over spend for sub-cent precision. Blended cost divides spend by eligible store orders only with compatible coverage. Platform attribution stays separate.
+
+Shopify online store conversion divides checkout-completing sessions by sessions across all selected days since store creation. Apply `20261216000100_shopify_sessions.sql`, verify `read_reports` on the worker’s Shopify app, then enable `SHOPIFY_SESSIONS_ENABLED=true` on that worker for future imports. This optional ShopifyQL step appends missing dates under a unique shop/day key. Any conflicting prior values remain untouched and trigger review. The dashboard withholds the rate on missing days or a zero denominator.
+
+Organic content counts unique publications in Toronto. Social metrics use the latest independently verified lifetime observations through the selected end. Engagement divides total interactions by total views only across a complete cohort of same-observation pairs. Tagged GA4 visits can come from older posts. The optional boost comparison in Organic Marketing uses matching media IDs and adds no costs.
 
 Organic Marketing requires verified organic scope per measurement. Facebook post views use only the explicit non-ad segment. Page video views have a separate definition. Website attribution requires eligible organic evidence. See [Organic reporting](ORGANIC_DASHBOARD.md) and [channel attribution](CHANNEL_ATTRIBUTION.md) for exact rules.
 
@@ -174,7 +178,7 @@ The order import refreshes at most the last 59 completed days on every run, with
 
 Order attribution uses Shopify's last recorded visit only when its journey is ready and explicit UTM source and medium are present. It does not claim last non-direct attribution. Missing evidence remains unattributed. Google Ads conversion totals, GA4 purchases, and Shopify orders are separate measures and must not be added together. GA4 ecommerce tracking must be verified independently even when sessions import successfully.
 
-Overview and exports show zeros only for successfully imported, fully covered dates. Missing coverage remains Not available. Imports over 48 hours old are flagged. GA4 storewide rows include sessions, product views, add-to-carts, checkouts, purchases, and purchase revenue by session source, medium, and campaign. Thresholded or incomplete reports preserve the previous import.
+Overview shows stored positive subtotals with a warning when coverage is partial. Missing data alone cannot establish zero. Imports over 48 hours old are flagged. GA4 storewide rows include sessions, product views, add-to-carts, checkouts, purchases, and purchase revenue by session source, medium, and campaign. Thresholded or incomplete reports preserve the previous import.
 
 
 

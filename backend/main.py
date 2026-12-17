@@ -39,7 +39,7 @@ async def invalid_request(_request, _exc):
 
 @app.get("/health")
 def health():
-    return {"mode": MODE, "organic_policy": POLICY_VERSION, "overview_version": "overview-2026-12-15.1",
+    return {"mode": MODE, "organic_policy": POLICY_VERSION, "overview_version": "overview-2026-12-16.1",
             "review_ai": MODE == "live" and review_ai_enabled()}
 
 
@@ -69,6 +69,17 @@ def member(org: str, user=Depends(current_user)):
     if row is None:
         raise HTTPException(404, "Organization unavailable.")
     return row
+
+
+@app.get("/orgs/{org}/overview")
+def business_overview(org: str, end: date, start: date | None = None, _member=Depends(member)):
+    from backend import overview
+    today = datetime.now(ZoneInfo("America/Toronto")).date()
+    if not date(1900, 1, 1) <= (start or end) <= end < today:
+        raise HTTPException(422, "Choose an ordered reporting period.")
+    if MODE == "demo":
+        return overview.demo_report(start, end)
+    return overview.report(org, start, end)
 
 
 @app.get("/orgs/{org}/commerce")

@@ -1,13 +1,16 @@
 from datetime import date, timedelta
 from unittest.mock import MagicMock, patch
 
-from backend.channels import VERSION, classify
+from backend.channels import VERSION
 from backend.organic_scope import MEDIA
 from frontend.boosts import comparison, facebook_delivery
-from frontend.overview_data import (
-    PAID_COLUMNS, ORGANIC_COLUMNS, MISSING, NO_LINK, store_summary, change, organic_rows,
-    paid_rows, spend_totals, trend_series)
-from frontend.overview import attention, compact_table
+import pytest
+from fastapi.encoders import jsonable_encoder
+
+from backend import overview as ov, overview_paid as ads, shopify_sessions
+from backend.connectors.content import ContentError
+from frontend.overview_data import ORGANIC_COLUMNS, card_value
+from frontend.overview import compact_table, figure
 
 START, END = date(2026, 11, 15), date(2026, 12, 14)
 DAY = START - timedelta(days=1)
@@ -40,42 +43,7 @@ def test_coverage_follows_verified_history_per_metric_without_exposing_lifetime_
     assert "metrics" not in record
 
 
-def commerce():
-    return dict(coverage=[dict(source=k, complete=True, account="shop", timezone="America/Toronto",
-                               currency="CAD", last_eligible_order=str(DAY))
-                          for k in ("shopify_orders", "ga4_store", "ga4_channels")],
-                orders=[dict(shop="shop", currency="CAD", purchases=0, attributed_purchases=0,
-                             revenue=0, attributed_revenue=0)],
-                ga4=[dict(property_id="shop", sessions=12)],
-                channel_ga4=[dict(property_id="shop", sessions=12)],
-                sessions_daily=[dict(day=str(START), property_id="shop", sessions=0)])
-
-
-def test_store_order_boundaries_coverage_and_no_session_double_count():
-    data = commerce()
-    now = store_summary(data, START, END)
-    assert now["last"] == DAY and now["orders"] == 0 and now["sales"] == {"CAD": 0}
-    assert now["sessions"] == 12
-    series = trend_series("Website sessions", START, END, data, [], now, {})
-    assert series["sessions"][:2] == [0, None]
-    assert change(now, now, data, data, "orders") == "Prior period 0"
-    data["orders"][0].update(purchases=1, revenue=314.50)
-    data["sales_daily"] = [dict(day=str(DAY), purchases=1, revenue=314.50, currency="CAD", shop="shop")]
-    included = store_summary(data, DAY, END)
-    assert included["orders"] == 1 and included["last"] is None
-    assert trend_series("Store sales", DAY, END, data, [], included, {})["CAD"][:2] == [314.5, None]
-    data["coverage"][0]["complete"] = False
-    data["ga4"] = []
-    missing = store_summary(data, START, END)
-    assert missing["orders"] is missing["sessions"] is missing["last"] is None
-    assert not missing["sales"] and change(missing, now, data, data, "sales") is None
-
-
-def test_spend_counts_boost_once_and_never_mixes_currency_or_attribution():
-    base = dict(Currency="CAD", Status="Imported")
-    ads = [dict(base, Platform="Meta Ads", Spend=30, daily=[dict(day=str(START), spend=30)]),
-           dict(base, Platform="Google Ads", Spend=5, Currency="USD")]
-    placements = [dict(base, Platform="Facebook Ads", Spend=20), dict(base, Platform="Instagram Ads", Spend=10)]
+def test_boost_delivery_is_identified_only_on_a_unique_media_id():
     meta = dict(platform_coverage=True, ads=[{"id": "ad", "creative": {"object_story_id": "story"}}],
                 platform_daily=[dict(publisher_platform="facebook", ad_id="ad", day=str(START), spend=20, currency="CAD")])
     post = {"Platform ID": "story", "Content": "Citizen", "Platform": "Facebook", MEDIA: 0}
@@ -83,46 +51,189 @@ def test_spend_counts_boost_once_and_never_mixes_currency_or_attribution():
     single, = comparison([post], "Facebook", delivery * 2)
     assert single["Paid spend · selected dates"] == 20 and single["Organic media views · lifetime"] == 0
     assert comparison([dict(post, **{"Platform ID": "other"})], "Facebook", delivery) == []
-    data = commerce()
-    paid = classify(dict(source="facebook", medium="paid_social", campaign="promo"))
-    data["orders"][0].update(paid, purchases=1, attributed_purchases=1, timezone="America/Toronto")
-    session = dict(paid, sessions=7, property_id="shop", timezone="America/Toronto", ga4_purchases=3)
-    data["channel_ga4"] = [session, dict(session, is_test=True), dict(session, attribution_scope="unknown"),
-                           dict(session, classification_version="old")]
-    totals, status = spend_totals(ads)
-    assert status == "current" and totals == {"CAD": 30, "USD": 5}
-    assert trend_series("Advertising spend", START, END, data, ads, {}, totals)["CAD"]["Meta Ads"][:2] == [30, None]
-    rows = paid_rows(ads, placements, meta, data)
-    assert list(rows[0]) == list(PAID_COLUMNS) and len(rows) == 3
-    assert rows[0]["Tracked website sessions"] == "7" and rows[0]["Verified attributed orders"] == "1"
-    assert rows[1]["Verified attributed orders"] == MISSING
-    assert spend_totals([dict(base, Status="Partial coverage", Spend=0)])[0] == {}
-    assert paid_rows(ads, placements, dict(meta, platform_coverage=False), data)[0]["Platform"] == "Meta Ads"
 
 
-def test_publications_once_and_older_content_can_drive_verified_activity():
-    item = dict(external_id="a", source="facebook", published_at="2026-11-15T05:00:00Z")
-    catalog = dict(items=[item, item, dict(item, external_id="b", published_at="2026-11-15T04:59:59Z")],
-                   sources=[dict(source=s, status="succeeded") for s in ("facebook", "instagram", "shopify")])
-    data = commerce()
+def shop_data():
+    return dict(coverage=[dict(source=k, account="shop", timezone="America/Toronto", currency="CAD",
+                              start_day=DAY, end_day=END, complete=False, last_eligible_order=DAY)
+                          for k in ("shopify_orders", "ga4_store", "ga4_channels")],
+                sales_daily=[dict(day=DAY, shop="shop", purchases=1, currency="CAD", revenue=314.5)],
+                sessions_daily=[dict(day=DAY, property_id="shop", sessions=7),
+                                dict(day=DAY, property_id="wrong", sessions=90),
+                                dict(day=START, property_id="shop", sessions=0)],
+                channel_ga4=[dict(property_id="shop", sessions=7)])
+
+
+@pytest.mark.parametrize("first,orders", [(date(2026, 9, 17), 1), (date(2026, 11, 1), 1),
+                                         (DAY, 1), (START, 0), (END, 0)])
+def test_order_dates_even_when_latest_sync_failed(first, orders):
+    data = shop_data()
+    report = ov.build(first, END, False, {}, {"shopify_orders": {"status": "failed"}}, data, [], [], (None, None, ""))
+    assert report["values"]["orders"] == orders
+    assert report["values"]["sales"] == orders * 314.5
+    assert report["statuses"][0]["stale"]
+    assert sum(v for v in report["daily"]["orders"] if v is not None) == orders
+    assert report["prior"] == {}
+    if first < DAY:
+        assert report["daily"]["sales"][0] is None
+        assert report["statuses"][0]["coverage"] == "Partial"
+    if orders == 0:
+        assert card_value(report, "blended") == "N/A" and report["last"] == DAY
+
+
+def test_historical_records_outside_rolling_coverage_and_unknown_empty_dates():
+    data = shop_data()
+    data["coverage"][0].update(start_day=START)
+    v, daily, complete = ov.store(data, ov.calendar(DAY, END))
+    assert v["sales"] == 314.5 and not complete["orders"]
+    assert daily["visits"][:3] == [7, 0, None] and v["visits"] == 7
+    assert ov.store(data, [DAY - timedelta(days=1)])[0]["orders"] is None
+    data["sales_daily"][0]["currency"] = "USD"
+    assert ov.store(data, [DAY])[0]["sales"] is None
+
+
+def account(platform, cost, clicks=3, impressions=25, conversions=1):
+    return dict(platform=platform, first=DAY, last=END, coverage_days=[str(DAY)], currency="CAD", zone="America/Toronto",
+                rows=[dict(ad_id="ad", day=DAY, spend=cost, clicks=clicks, impressions=impressions,
+                           conversions=conversions)])
+
+
+def delivery():
+    meta = account(ads.META, 30, 5, 50)
+    meta.update(placement_state=dict(state="available", start=str(DAY), end=str(DAY)),
+                parts=[dict(meta["rows"][0], publisher_platform="facebook", spend=21, impressions=20, clicks=4),
+                       dict(meta["rows"][0], publisher_platform="instagram", spend=9, impressions=30, clicks=1)])
+    return [account(ads.GOOGLE, 10, 10, 100), meta, account(ads.REDDIT, 5), account(ads.GPT, 10, 2)]
+
+
+def test_one_paid_grain_weighted_ratios_compatible_kpis_and_plot_values():
+    data = ov.build(DAY, DAY, False, {}, {}, shop_data(), delivery(), [], (.125, None, ""))
+    total = data["paid"][-1]
+    assert total["spend"] == 55 and total["clicks"] == 20 and total["impressions"] == 200
+    assert total["ctr"] == .1 and total["cpc"] == 2.75 and total["conversions"] is None
+    assert [r["platform"] for r in data["paid"]][1:3] == [ads.FACEBOOK, ads.INSTAGRAM]
+    assert data["paid"][1]["cpa"] == 21
+    assert data["values"] == dict(sales=314.5, orders=1, spend=55, visits=7, blended=55, conversion=.125)
+    assert card_value(data, "blended") == "CAD 55.00"
+    assert card_value(data, "conversion") == "12.500%"
+    for key, unit in (("visits", "Sessions"), ("sales", "CAD"), ("orders", "Orders"), ("spend", "CAD")):
+        fig = figure(jsonable_encoder(data), key)
+        assert fig.layout.yaxis.title.text == unit and sum(fig.data[0].y) == data["values"][key]
+        if key == "spend":
+            assert sum(t.y[0] for t in fig.data[1:]) == data["values"][key]
+
+
+def test_unreconciled_placements_fall_back_once_and_incompatible_spend_is_excluded():
+    inputs = delivery()
+    inputs[1]["parts"][0]["spend"] += .01
+    inputs[0]["currency"] = "USD"
+    result = ads.performance(inputs, [DAY, START])
+    assert result["spend"] == 45 and result["series"]["Total"] == [45, None]
+    assert result["table"][1]["platform"] == ads.META and result["table"][1]["spend"] == 30
+    assert not result["complete"] and result["table"][-1]["cpc"] is None
+    assert ads.performance([], [DAY])["spend"] is None
+    assert ads.performance([account(ads.GOOGLE, 0)], [DAY])["spend"] == 0
+    assert ads.performance([account(ads.GOOGLE, None)], [DAY])["spend"] is None
+
+
+def test_only_matched_organic_samples_and_verified_tagged_activity():
+    data = shop_data()
+    data["coverage"][2]["complete"] = True
     activity = dict(channel="Facebook Organic Content", classification_version=VERSION, attribution_scope="organic",
-                    content_id="b", timezone="America/Toronto", property_id="shop", currency="CAD", sessions=5)
+                    content_id="older", timezone="America/Toronto", property_id="shop", currency="CAD", sessions=5)
     data["channel_ga4"] = [activity, dict(activity, attribution_scope="paid"), dict(activity, is_owner=True)]
-    data.update(enquiries=[dict(source="facebook", count=1)], tracking=[])
-    rows, state, enquiries, gaps, _ = organic_rows(catalog, {}, data, START, END)
-    assert all(tuple(r) == ORGANIC_COLUMNS for r in rows) and len(rows) == 3
-    assert rows[0]["Content published"] == "1" and rows[0]["Tracked website sessions"] == "5"
-    assert rows[1]["Tracked website sessions"] == NO_LINK
-    assert rows[2]["Channel"] == "Shopify Blog"
-    assert state == "partial" and enquiries == ["Facebook 1"] and gaps == ["Facebook"]
+    samples = [dict(source="facebook"), dict(source="instagram", samples={
+        "views": (10, 1), "total_interactions": (3, 1)})]
+    rows, _ = ov.organic(data, samples, {}, {}, [DAY])
+    assert rows[0]["posts"] == 1 and rows[0]["visits"] == 5 and rows[0]["views"] is None
+    assert rows[1]["engagement"] == .3 and rows[1]["reach"] is rows[1]["link_clicks"] is None
+    samples[1]["samples"]["views"] = (10, 2)
+    assert ov.organic(data, samples, {}, {}, [DAY])[0][1]["engagement"] is None
+    del samples[1]["samples"]["views"]
+    assert ov.organic(data, samples, {}, {}, [DAY])[0][1]["interactions"] == 3
+
+
+def test_compact_table_escapes_untrusted_text_and_hides_extra_fields():
     with patch("frontend.overview.st.html") as html:
-        compact_table(ORGANIC_COLUMNS, [dict(rows[0], payload="private", Channel="<unsafe>")])
+        row = dict.fromkeys(ORGANIC_COLUMNS, "—")
+        compact_table(ORGANIC_COLUMNS, [dict(row, payload="private", Platform="<unsafe>")])
         content = html.call_args.args[0]
-        assert content.count("<td ") == 5 and "private" not in content and "&lt;unsafe&gt;" in content
+        assert content.count("<td ") == 8 and "private" not in content and "&lt;unsafe&gt;" in content
 
 
-def test_attention_does_not_treat_zero_or_outside_order_as_an_error():
-    data = commerce()
-    now = store_summary(data, START, END)
-    assert not attention(now, "current", "current", [], [], data)
-    assert len(attention(dict(now, shop="partial", ga="unavailable"), "partial", "partial", ["Facebook"], ["Facebook"], {})) == 3
+def test_shopify_funnel_rejects_missing_duplicates_and_wrong_counts():
+    day = dict(day=str(DAY), sessions="5", sessions_that_completed_checkout="1")
+    assert shopify_sessions.validate([day], DAY, DAY) == {DAY: (5, 1)}
+    for rows in ([], [day, day], [dict(day, sessions="0")], [dict(day, sessions=None)]):
+        with pytest.raises(ContentError):
+            shopify_sessions.validate(rows, DAY, DAY)
+    cur = MagicMock()
+    cur.fetchone.return_value = dict(opened=DAY, latest_opened=DAY, days=2, visits=50, converted=3, synced=None)
+    shop = shop_data()["coverage"][0]
+    assert ov.conversion(cur, "org", shop, DAY, START, {"shopify_sessions": True})[0] == .06
+    assert ov.conversion(cur, "org", shop, DAY, END, {"shopify_sessions": True})[0] is None
+    assert ov.conversion(cur, "org", shop, DAY, END, {})[0] is None
+
+
+def test_same_observation_is_not_summed_over_daily_snapshots():
+    db = MagicMock()
+    item = dict(source="instagram", external_id="i", api_version="v26.0")
+    db.fetchall.return_value = [
+        dict(item, observed_at="2026-12-14T10:00:00Z", metrics={
+            "source": "Instagram Graph API", "total_views": 99, "total_interactions": 3}),
+        dict(item, observed_at="2026-12-13T10:00:00Z", metrics={
+            "source": "Instagram Graph API", "views": 0, "total_interactions": 1})]
+    result = ov.content_repository.social_coverage("org", START, END, cursor=db, samples=True)
+    row = ov.organic({}, result, {}, {}, [START, END])[0][1]
+    assert row["posts"] == 1 and row["views"] == 0 and row["interactions"] == 3
+    assert row["engagement"] is None and row["visits"] is None
+
+
+def test_lifetime_uses_first_import_even_beyond_detail_limit_and_no_comparison():
+    old = date(2021, 1, 2)
+    data = shop_data()
+    db = MagicMock()
+    with patch.object(ov, "database", return_value=db), patch.object(
+            ov, "history", return_value={"Reddit Ads": (old, END)}), patch.object(
+            ov, "runs", return_value={}), patch.object(ov.commerce, "summary", return_value=data) as summary, patch.object(
+            ov.content_repository, "social_coverage", return_value=[]), patch.object(ads, "accounts", return_value=[]):
+        result = ov.report("org", None, END)
+    assert summary.call_args.args == ("org", old, END)
+    assert result["days"][0] == old and result["days"][-1] == END and not result["prior"]
+    assert result["values"]["orders"] == 1 and result["values"]["blended"] is None
+
+
+def test_preceding_equal_window_requires_both_periods_and_preserves_zero():
+    from datetime import datetime, timezone
+    data = shop_data()
+    latest = {k: dict(status="succeeded", success=datetime.now(timezone.utc)) for k in ("shopify_orders", "ga4_store")}
+    r = ov.build(START, START, False, {}, latest, data, [], [], (0, None, ""))
+    assert r["prior"] == {"orders": 1, "sales": 314.5, "visits": 7}
+    assert r["values"]["visits"] == r["values"]["conversion"] == 0
+    assert r["statuses"][0]["state"] == "Current and complete"
+    latest["ga4_store"]["status"] = "failed"
+    r = ov.build(START, START, False, {}, latest, data, [], [], (None, None, ""))
+    assert r["statuses"][2]["state"] == "Available but stale"
+    assert r["values"]["visits"] == 0 and "visits" not in r["prior"]
+    assert card_value(r, "conversion") == "Unavailable"
+
+
+def test_session_worker_appends_once_and_flags_changed_observations():
+    from datetime import datetime, timezone
+    today = datetime.now(timezone.utc).date()
+    day = today - timedelta(days=1)
+    db = MagicMock()
+    cur = db.__enter__.return_value
+    cur.fetchone.return_value = {"timezone": "UTC"}
+    stored = dict(day=day, sessions=30, completed=1)
+    cur.fetchall.return_value = [stored]
+    response = {"shop": dict(ianaTimezone="UTC", createdAt=f"{day}T00:00:00Z", myshopifyDomain="example"),
+                "shopifyqlQuery": dict(parseErrors=[], tableData=dict(rows=[
+                    dict(day=str(day), sessions="30", sessions_that_completed_checkout="1")]))}
+    with patch.object(shopify_sessions, "database", return_value=db), patch.object(
+            shopify_sessions, "shopify_query", return_value=response), patch.object(shopify_sessions, "execute_values") as write:
+        assert shopify_sessions.sync(None, "org", "example", "", 7) == 1
+        assert "do nothing" in write.call_args.args[1]
+        stored["sessions"] = 31
+        with pytest.raises(ContentError, match="revised"):
+            shopify_sessions.sync(None, "org", "example", "", 7)
