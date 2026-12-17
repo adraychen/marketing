@@ -182,6 +182,7 @@ def organic_summary(org, start, end):
 
 def social_coverage(org, start, end, *, cursor=None, samples=False):
     """Publication cohort. Optionally include independently verified lifetime samples."""
+    from backend.overview_samples import extra_samples
     from backend.organic_scope import FB_VIEW, IG_ORGANIC, social_metrics
     with (nullcontext(cursor) if cursor is not None else database()) as cur:
         cur.execute("""
@@ -205,10 +206,10 @@ def social_coverage(org, start, end, *, cursor=None, samples=False):
                               "expected": sorted(IG_ORGANIC) if source == "instagram" else [FB_VIEW],
                               "verified": set(), "observed_at": row["observed_at"], "api_version": row["api_version"]}
             verified = items[key]["verified"]
-            if len(verified) < len(items[key]["expected"]):
+            if samples or len(verified) < len(items[key]["expected"]):
                 values = social_metrics(source, row)
                 if samples:
-                    for name, value in values.items():
+                    for name, value in {**values, **extra_samples(source, row)}.items():
                         items[key].setdefault("samples", {}).setdefault(name, (value, row["observed_at"]))
                 verified.update(values)
         return [{**item, "verified": sorted(item["verified"])} for item in items.values()]

@@ -59,7 +59,7 @@ def test_order_pagination_deduplicates_before_atomic_write(monkeypatch):
     monkeypatch.setattr(commerce,'execute_values',lambda cur,sql,rows: inserted.extend(rows))
     assert commerce.import_orders(None,'org','store.myshopify.com','secret',90)==1
     assert len(inserted)==1
-    assert any('delete from marketing_shopify_orders' in sql for sql in statements)
+    assert not any('delete from marketing_shopify_orders' in sql for sql in statements)
     assert any('marketing_commerce_coverage' in sql for sql in statements)
 
 

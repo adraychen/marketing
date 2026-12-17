@@ -9,7 +9,7 @@ import streamlit as st
 from backend.organic_scope import REPORT_ZONE
 from frontend.client import APIError, call
 from frontend.overview_data import (KPI, ORGANIC_COLUMNS, PAID_COLUMNS, SYNC_COLUMNS, card_value,
-                                    organic_rows, paid_rows, sync_rows)
+                                    organic_details, organic_rows, paid_rows, sync_rows)
 
 PERIODS = ("Last 7 days", "Last 30 days", "Last 90 days", "Lifetime", "Custom date range")
 COLORS = {"Total": "#17283b", "Google Ads": "#5367c8", "Meta Ads": "#007f78",
@@ -65,9 +65,26 @@ def compact_table(columns, rows, costs=None):
                 title = f' title="CAD {amount:,.6f}"'
             cells.append(f'<td data-field="{escape(k)}"{title}>{escape(str(row[k]))}</td>')
         body.append(f"<tr>{''.join(cells)}</tr>")
-    kind = "status" if columns == SYNC_COLUMNS else "paid" if columns == PAID_COLUMNS else "organic"
+    kind = "status" if columns == SYNC_COLUMNS else "paid" if columns == PAID_COLUMNS else "organic" if columns == ORGANIC_COLUMNS else "sales"
     st.html(f'<div class="ov-table ov-{kind}"><table><thead><tr>{head}</tr></thead>'
             f'<tbody>{"".join(body)}</tbody></table></div>')
+
+
+def sales_channels(report):
+    st.subheader("Sales by Marketing Channel")
+    data, values = report["attribution"], report["values"]
+    columns = ("Marketing channel", "Traffic type", "Store orders", f"Store sales ({report['currency'] or 'CAD'})")
+    if values["orders"] is None:
+        st.caption("Order data unavailable for this selection. Attribution coverage N/A.")
+        return
+    coverage = f"{data['coverage']:.1%}" if data["coverage"] is not None else "N/A"
+    st.caption(f"Attribution coverage {coverage} · {data['identified']} of {int(values['orders'])} orders with an identified source")
+    rows = [*data["rows"], dict(channel="Total", traffic="", orders=values["orders"], sales=values["sales"])]
+    compact_table(columns, [dict(zip(columns, (r["channel"], r["traffic"], f"{r['orders']:,.0f}",
+                                               f"{r['sales']:,.2f}" if r["sales"] is not None else "N/A")))
+                            for r in rows])
+    st.caption("Shopify last non-direct click, with last-visit evidence when unavailable. "
+               "Each eligible order counts once. Ad platform conversions are reported separately.")
 
 
 def cards(report):
@@ -163,6 +180,8 @@ def show(base, mode):
     st.markdown(f"**{start:%b %d, %Y} – {end:%b %d, %Y}**  ·  America/Toronto")
     cards(report)
     trend(report)
+    if "attribution" in report:
+        sales_channels(report)
     if (end - start).days > 365:
         st.caption("Overview includes the full selection. Detail pages open the last 366 days.")
     for title, action, target, columns, rows in (
@@ -175,11 +194,16 @@ def show(base, mode):
         if columns == PAID_COLUMNS:
             if any(r["label"].endswith(" Ads") and r["state"] != "Current and complete" for r in report["statuses"]):
                 st.caption("Spend includes available CAD delivery only. Check source coverage below.")
-            st.caption("Meta includes boosts once. Totals use unrounded costs. Conversions use each platform’s attribution and may overlap. — means unavailable or inapplicable.")
+            st.caption("Meta includes boosts once. Meta conversions are website purchases. Partial counts include reported purchases only. Totals use unrounded costs. Conversions use each platform’s attribution and may overlap. N/A means unavailable or inapplicable.")
         else:
-            st.caption("Posts published in range · Verified lifetime metrics through the end date · Engagement = interactions ÷ views on matched observations. GA4 visits use tagged sessions in range, including older posts.")
-            if any(r["label"].endswith(" Organic") and r["state"] != "Current and complete" for r in report["statuses"]):
-                st.caption("Partial organic coverage. — means no verified breakdown or visit match. Reach is never summed across posts.")
+            for row in report["organic"]:
+                if row.get("posts") and "coverage" in row:
+                    st.caption(organic_details(row))
+            st.caption("Posts published in range · Latest reported lifetime values through the end date. "
+                       "Combined includes any paid delivery. View splits overlap the total. "
+                       "Reach is never summed across posts. N/A means unavailable or inapplicable.")
+            st.caption("Engagement uses interactions ÷ views from matched observations only. "
+                       "GA4 visits use tagged sessions in range, including older posts.")
     with st.expander("Data Synchronization Status", expanded=False):
         compact_table(SYNC_COLUMNS, list(sync_rows(report)))
         st.caption("History spans stored observations and import windows. Gaps may exist. Social history uses publication dates. Sync times use Toronto time.")

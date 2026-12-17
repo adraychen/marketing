@@ -380,6 +380,14 @@ def commerce_sync(client, org, shop, token, client_id, client_secret, days):
                     # Only retry when the richer dimensions are rejected. Preserve established storewide reporting.
                     count = commerce.import_sessions(client, org, prop, environment("CONTENT_GA4_TIMEZONE", "America/Toronto"), days)
             finish(org, source, "succeeded", count)
+            if source == "shopify_orders":
+                from backend.order_attribution import sync
+                try:
+                    matched, ok = sync(client, org, shop, credential)
+                except Exception:
+                    finish(org, "shopify_attribution", "failed", message="Attribution unavailable. Orders retained.")
+                else:
+                    finish(org, "shopify_attribution", "succeeded" if ok else "partial", matched)
         except (UndefinedTable, UndefinedColumn):
             failed |= finish(org, source, "failed", message="Apply the commerce and campaign evaluation migrations before enabling their sync flags.")
         except SOURCE_ERRORS as exc:

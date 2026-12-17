@@ -316,6 +316,7 @@ def test_ga4_dimension_failure_falls_back_without_disabling_legacy_metrics(monke
     monkeypatch.setenv('CAMPAIGN_EVALUATION_ENABLED', 'true')
     monkeypatch.setenv('CONTENT_GA4_PROPERTY_ID', '123')
     calls, statuses = [], []
+    monkeypatch.setattr('backend.order_attribution.sync', lambda *a: (1, True))
     monkeypatch.setattr(commerce, 'import_orders', lambda *a, **k: 1)
     monkeypatch.setattr(evaluation_data, 'import_products', lambda *a: 2)
     def sessions(*args, detailed=False):

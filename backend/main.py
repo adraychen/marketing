@@ -39,7 +39,7 @@ async def invalid_request(_request, _exc):
 
 @app.get("/health")
 def health():
-    return {"mode": MODE, "organic_policy": POLICY_VERSION, "overview_version": "overview-2026-12-16.1",
+    return {"mode": MODE, "organic_policy": POLICY_VERSION, "overview_version": "overview-2026-12-17.1",
             "review_ai": MODE == "live" and review_ai_enabled()}
 
 

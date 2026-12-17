@@ -39,7 +39,7 @@
 .ov-table table th {background: #edf3f5; font-size: .83rem; color: #425a6d; font-weight: 600}
 .ov-table table td {border-top: 1px solid #e6ecef}
 .ov-table table :is(th,td):first-child {text-align: left; font-weight: 600; width: 18%}
-.ov-paid tbody tr:last-child {background: #edf7f5; font-weight: 650}
+.ov-sales tbody tr:last-child, .ov-paid tbody tr:last-child {background: #edf7f5; font-weight: 650}
 .ov-status table :is(th,td) {text-align: left; font-size: .8rem; width: 12%}
 .ov-status table :is(th,td):first-child {width: 13%}
 .ov-status table :is(th,td):last-child {width: 27%}

@@ -143,33 +143,45 @@ def organic(data, samples, ranges, latest, days):
     for source in ("facebook", "instagram"):
         label = source.title()
         posts = [r.get("samples", {}) for r in samples if r["source"] == source]
-        view = FB_VIEW if source == "facebook" else "views"
+        view = "post_media_view" if source == "facebook" else "views"
         views = [p[view][0] for p in posts if view in p]
-        interactions = [p["total_interactions"][0] for p in posts if "total_interactions" in p]
         paired = [p for p in posts if view in p and "total_interactions" in p and
                   p[view][1] == p["total_interactions"][1]]
         tagged = outcomes(data, label)["Tagged sessions"]
         first, last = ranges.get(source, (None, None))
         known = bool(first and first <= days[0] and last >= days[-1])
         count = len(posts) if posts or known else None
-        # No provider in the current scope policy supports post-level organic reach or link clicks.
-        rows.append(dict(platform=label, posts=count, reach=None, views=sum(views) if views else None,
-                         interactions=sum(interactions) if interactions else None,
+        fields = {"views": view, "interactions": "total_interactions", "link_clicks": "link_clicks",
+                  "organic_views": FB_VIEW, "paid_views": "post_media_view_paid",
+                  "reactions": "reactions", "likes": "likes", "comments": "comments",
+                  "shares": "shares", "saves": "saved", "post_clicks": "post_clicks"}
+        totals, coverage = {}, {}
+        for name, key in fields.items():
+            values = [p[key][0] for p in posts if key in p]
+            totals[name] = sum(values) if values else None
+            coverage[name] = len(values)
+        unique = "post_total_media_view_unique" if source == "facebook" else "reach"
+        viewers = [p[unique][0] for p in posts if unique in p]
+        coverage["reach"] = len(viewers)
+        coverage["engagement"] = len(paired)
+        rows.append(dict(platform=label, posts=count, reach=viewers[0] if len(posts) == len(viewers) == 1 else None,
+                         per_post_range=[min(viewers), max(viewers)] if viewers else None,
                          engagement=ratio(sum(p["total_interactions"][0] for p in paired),
-                                          sum(p[view][0] for p in paired)) if paired and len(paired) == len(posts) else None,
-                         link_clicks=None, visits=tagged))
+                                          sum(p[view][0] for p in paired)),
+                         visits=tagged, coverage=coverage, **totals))
         note = f"{len(views)}/{len(posts)} posts with verified views." if posts else "No stored posts in range."
         if not known:
             note += " Publication history may be partial."
-        if source == "facebook" and len(views) < len(posts):
-            note += " Organic breakdown unavailable."
+        if source == "facebook" and coverage["organic_views"] < len(posts):
+            note += " Combined totals shown. Organic view breakdown incomplete."
         if tagged is None:
             note += " No verified tagged visits."
         insight = latest.get(source + "_insights", {})
         if insight.get("status") in ("failed", "partial", "skipped"):
             note += " Insights sync " + insight["status"] + "."
         statuses.append(status(label + " Organic", source, ranges, latest, available=count is not None or tagged is not None,
-                               complete=known and len(views) == len(posts) and len(paired) == len(posts)
+                               complete=known and (source != "facebook" or coverage["organic_views"] == len(posts))
+                               and len(views) == len(posts) and len(paired) == len(posts)
                                and tagged is not None and insight.get("status") == "succeeded", note=note))
     return rows, statuses
 
@@ -197,6 +209,13 @@ def build(start, end, lifetime, ranges, latest, data, accounts, samples, funnel)
         zones = sorted({a["zone"] for a in sources if a.get("zone")})
         statuses.append(status(name, name, ranges, latest, **quality, zone=", ".join(zones),
                                synced=next((a["synced"] for a in sources if a.get("synced")), None)))
+    from backend.order_attribution import summarize
+    attribution = summarize(data, shop, days, values)
+    statuses.append(status("Shopify attribution", "shopify_attribution",
+                           {**ranges, "shopify_attribution": ranges.get("shopify_orders", (None, None))}, latest,
+                           available=values["orders"] is not None,
+                           complete=attribution["identified"] == values["orders"],
+                           note="Source coverage is measured across eligible store orders."))
     statuses.extend(organic_status)
     values.update(spend=ad["spend"], conversion=conversion_rate,
                   blended=ratio(ad["spend"], values["orders"]) if complete["orders"] and ad["complete"] else None)
@@ -208,7 +227,7 @@ def build(start, end, lifetime, ranges, latest, data, accounts, samples, funnel)
             if trusted[field] and complete[field] and not state["stale"]:
                 prior[field] = before[field]
     last = shop.get("last_eligible_order")
-    return dict(start=start, end=end, currency=shop.get("currency"), values=values, prior=prior, days=days,
+    return dict(start=start, end=end, attribution=attribution, currency=shop.get("currency"), values=values, prior=prior, days=days,
                 last=last if values["orders"] == 0 and last and last < start else None,
                 daily={**daily, "spend": ad["series"]}, paid=ad["table"], organic=organic_rows, statuses=statuses)
 

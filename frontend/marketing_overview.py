@@ -9,7 +9,7 @@ from frontend.commerce import load_commerce
 from frontend.meta_ads import load_report as load_meta_report, totals as meta_totals, platform_summary
 from frontend.views import coverage, number, period_rows, table
 
-OVERVIEW_VERSION = "overview-2026-12-16.1"
+OVERVIEW_VERSION = "overview-2026-12-17.1"
 
 
 def google_rows(base, start, end, *, overview=False):

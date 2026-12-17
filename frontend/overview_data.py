@@ -18,7 +18,7 @@ KPI = {
 
 
 def number(value, fmt=",.0f"):
-    return format(value, fmt) if value is not None else "—"
+    return format(value, fmt) if value is not None else "N/A"
 
 
 def card_value(report, field):
@@ -36,16 +36,42 @@ def card_value(report, field):
 def paid_rows(report):
     for row in report["paid"]:
         conv = number(row["conversions"], ",.2f").removesuffix(".00")
+        if row.get("partial_purchases"):
+            conv += " (partial)"
         yield dict(zip(PAID_COLUMNS, (row["platform"], number(row["spend"], ",.2f"),
                     number(row["impressions"]), number(row["clicks"]), number(row["ctr"], ".2%"),
                     number(row["cpc"], ",.2f"), conv, number(row["cpa"], ",.2f"))))
 
 
+def metric_text(row, field):
+    value = row.get(field)
+    result = number(value, ".2%" if field == "engagement" else ",.0f")
+    count = row.get("coverage", {}).get(field)
+    if value is not None and count and count < row["posts"]:
+        result += f" ({count} of {row['posts']} posts)"
+    return result
+
+
 def organic_rows(report):
     for row in report["organic"]:
-        yield dict(zip(ORGANIC_COLUMNS, (row["platform"], number(row["posts"]), number(row["reach"]),
-                    number(row["views"]), number(row["interactions"]), number(row["engagement"], ".2%"),
-                    number(row["link_clicks"]), number(row["visits"]))))
+        label = row["platform"]
+        if label == "Facebook" and "coverage" in row:
+            label += " · Combined"
+        fields = ("posts", "reach", "views", "interactions", "engagement", "link_clicks", "visits")
+        yield dict(zip(ORGANIC_COLUMNS, [label] + [metric_text(row, k) for k in fields]))
+
+
+def organic_details(row):
+    facebook = row["platform"] == "Facebook"
+    fields = ("organic_views", "paid_views", "reactions", "comments", "shares", "post_clicks") if facebook else (
+        "likes", "comments", "shares", "saves")
+    parts = [f"{k.replace('_', ' ').capitalize()} {metric_text(row, k)}" for k in fields]
+    if row.get("per_post_range") and row["posts"] > 1:
+        low, high = row["per_post_range"]
+        count = row["coverage"]["reach"]
+        label = "Unique viewers" if facebook else "Reach"
+        parts.append(f"{label} per post {low:,}–{high:,} ({count} of {row['posts']} posts)")
+    return row["platform"] + " · " + " · ".join(parts)
 
 
 def sync_rows(report):

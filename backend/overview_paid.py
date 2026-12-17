@@ -99,10 +99,15 @@ def metrics(name, rows, complete):
     settings = {r.get("attribution_setting") for r in rows}
     if name == "Total" or not complete or len(settings) > 1:
         conversions = None
-    return dict(platform=name, spend=spend, impressions=impressions, clicks=clicks,
+    partial = False
+    if name in (META, FACEBOOK, INSTAGRAM, OTHER) and conversions is None and len(settings) == 1:
+        reported = [r["conversions"] for r in rows if measurement(r.get("conversions"))]
+        if reported and sum(reported) > 0:
+            conversions, partial = fsum(reported), True
+    return dict(platform=name, partial_purchases=partial, spend=spend, impressions=impressions, clicks=clicks,
                 ctr=ratio(clicks, impressions) if complete else None,
                 cpc=ratio(spend, clicks) if complete else None,
-                conversions=conversions, cpa=ratio(spend, conversions))
+                conversions=conversions, cpa=None if partial else ratio(spend, conversions))
 
 
 def performance(accounts, days):

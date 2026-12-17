@@ -13,7 +13,7 @@ from backend.channels import classify, owned_tags, coverage as channel_coverage,
 CONTEXT_QUERY = """
 query CommerceContext {
   currentAppInstallation { accessScopes { handle } }
-  shop { ianaTimezone currencyCode }
+  shop { ianaTimezone currencyCode createdAt }
 }
 """
 ORDERS_QUERY = """
@@ -26,10 +26,6 @@ query CommerceOrders($after: String, $query: String!, $details: Boolean!) {
       lineItems(first: 100) @include(if: $details) {
         nodes { currentQuantity variant { id } }
         pageInfo { hasNextPage }
-      }
-      customerJourneySummary {
-        ready
-        lastVisit { occurredAt utmParameters { source medium campaign content term } }
       }
     }
     pageInfo { hasNextPage endCursor }
@@ -100,11 +96,14 @@ def import_orders(client, org, shop, token, days, detailed=False):
         raise ContentError("Shopify order import needs read_orders access on the installed app.")
     zone = context["shop"]["ianaTimezone"]
     end = datetime.now(ZoneInfo(zone)).date() - timedelta(days=1)
-    # A 59-day window stays safely within Shopify's default 60-day order access.
-    first = end - timedelta(days=min(days, 59) - 1)
-    begin_at = datetime.combine(first, datetime.min.time(), ZoneInfo(zone))
+    # Fetch even the partially accessible boundary day, but certify only complete days.
+    first = end - timedelta(days=58)
+    opened = context["shop"].get("createdAt")
+    if opened:
+        opening = datetime.fromisoformat(opened.replace("Z", "+00:00")).astimezone(ZoneInfo(zone)).date()
+        first = opening if "read_all_orders" in scopes else max(first, opening)
     end_at = datetime.combine(end + timedelta(days=1), datetime.min.time(), ZoneInfo(zone))
-    query = f"created_at:>='{begin_at.isoformat()}' created_at:<'{end_at.isoformat()}'"
+    query = f"created_at:<'{end_at.isoformat()}'"
     cursor, seen = None, set()
     orders = {}
     while True:
@@ -112,7 +111,7 @@ def import_orders(client, org, shop, token, days, detailed=False):
         for raw in data["nodes"]:
             normalized = normalize_order(raw)
             created = datetime.fromisoformat(normalized["created_at"].replace("Z", "+00:00"))
-            if begin_at <= created < end_at:
+            if created < end_at:
                 orders[normalized["order_id"]] = normalized
         info = data["pageInfo"]
         if not info["hasNextPage"]:
@@ -123,8 +122,6 @@ def import_orders(client, org, shop, token, days, detailed=False):
         seen.add(cursor)
     with database() as cur:
         cur.execute("select pg_advisory_xact_lock(hashtextextended(%s,0))", (f"commerce-orders:{org}",))
-        cur.execute("""delete from marketing_shopify_orders where organization_id=%s and shop=%s
-                       and created_at >= %s and created_at < %s""", (org, shop, begin_at, end_at))
         if orders:
             execute_values(cur, """insert into marketing_shopify_orders
                 (organization_id,shop,order_id,created_at,updated_at,eligible,financial_status,amount,currency,
@@ -132,7 +129,7 @@ def import_orders(client, org, shop, token, days, detailed=False):
                 on conflict (organization_id,shop,order_id) do update set
                 created_at=excluded.created_at,updated_at=excluded.updated_at,eligible=excluded.eligible,
                 financial_status=excluded.financial_status,amount=excluded.amount,currency=excluded.currency,
-                presentment=excluded.presentment,channel=excluded.channel,attributed=excluded.attributed,utm=excluded.utm
+                presentment=excluded.presentment
             """, [(org, shop, *[row[key] for key in ("order_id","created_at","updated_at","eligible","financial_status",
                                                        "amount","currency")], Json(row["presentment"]), row["channel"],
                     row["attributed"], Json(row["utm"])) for row in orders.values()])
@@ -145,7 +142,10 @@ def import_orders(client, org, shop, token, days, detailed=False):
             (organization_id,source,account,start_day,end_day,timezone,currency,collected_at)
             values (%s,'shopify_orders',%s,%s,%s,%s,%s,now())
             on conflict (organization_id,source,account) do update set
-            start_day=excluded.start_day,end_day=excluded.end_day,timezone=excluded.timezone,
+            start_day=case when marketing_commerce_coverage.end_day >= excluded.start_day-1
+                and marketing_commerce_coverage.timezone=excluded.timezone
+                then least(marketing_commerce_coverage.start_day,excluded.start_day) else excluded.start_day end,
+            end_day=excluded.end_day,timezone=excluded.timezone,
             currency=excluded.currency,collected_at=excluded.collected_at
         """, (org, shop, first, end, zone, context["shop"]["currencyCode"]))
     return len(orders)
@@ -274,14 +274,19 @@ def summary(org, start, end, *, overview=False, cursor=None, daily_start=None):
                     # The latest import interval describes certainty about empty days.
                     # It must never restrict access to retained eligible orders.
                     cur.execute("""select (created_at at time zone %s)::date as day, currency,
-                                          sum(amount) as revenue, count(*) as purchases
-                                   from marketing_shopify_orders
+                                          sum(amount) as revenue, count(*) as purchases, utm, a.report, a.journey
+                                   from marketing_shopify_orders left join marketing_order_attribution a
+                                   using (organization_id,shop,order_id)
                                    where organization_id=%s and shop=%s and eligible
                                      and (created_at at time zone %s)::date between %s and %s
-                                   group by 1,2 order by 1""",
+                                   group by 1,2,utm,a.report,a.journey order by 1""",
                                 (row["timezone"], org, row["account"], row["timezone"],
                                  min(daily_start or start, row["start_day"]), max(end, row["end_day"])))
+                    from backend.order_attribution import classify as channel_key
                     days = cur.fetchall()
+                    for item in days:
+                        item["channel_key"] = channel_key(item.pop("report") or {}, item.pop("journey") or {},
+                                                          item.pop("utm"))
                     row["last_eligible_order"] = days[-1]["day"] if days else None
                     result.setdefault("sales_daily", []).extend(
                         dict(r, shop=row["account"]) for r in days if (daily_start or start) <= r["day"] <= end)

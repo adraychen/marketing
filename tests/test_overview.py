@@ -237,3 +237,37 @@ def test_session_worker_appends_once_and_flags_changed_observations():
         stored["sessions"] = 31
         with pytest.raises(ContentError, match="revised"):
             shopify_sessions.sync(None, "org", "example", "", 7)
+
+
+def test_overview_keeps_combined_and_split_samples_independent():
+    from frontend.overview_data import organic_details, organic_rows
+    db = MagicMock()
+    item = dict(source="facebook", external_id="f", api_version="v26.0")
+    db.fetchall.return_value = [
+        dict(item, observed_at="2026-12-14T10:00:00Z", metrics={
+            "post_media_view": 12, "reactions": 2, "post_clicks_by_type": {"link clicks": 0},
+            "availability": {"post_media_view": "Reported", "post_clicks_by_type": "Reported",
+                             "reactions": "Reported via reactions by type", "shares": "No data returned"}}),
+        dict(item, observed_at="2026-12-13T10:00:00Z", metrics={
+            "shares": 1, "availability": {"shares": "Reported"}, "breakdown": "is_from_ads",
+            "post_media_view_organic": 6, "post_media_view_paid": 4, "ad_segments": {"non_ad": 6, "ad": 4}}),
+        dict(item, external_id="g", observed_at=None, metrics=None)]
+    samples = ov.content_repository.social_coverage("org", START, END, cursor=db, samples=True)
+    row = ov.organic({}, samples, {}, {}, [START, END])[0][0]
+    assert (row["views"], row["organic_views"], row["paid_views"]) == (12, 6, 4)
+    assert row["shares"] == 1 and row["interactions"] is row["engagement"] is None
+    assert "Reactions 2 (1 of 2 posts)" in organic_details(row)
+    display = next(organic_rows({"organic": [row]}))
+    assert display["Link clicks"] == "0 (1 of 2 posts)" and display["Interactions"] == "N/A"
+
+
+def test_overview_rates_use_only_matched_subset_and_paid_preserves_zero():
+    from frontend.overview_data import paid_rows
+    samples = [dict(source="instagram", samples={"views": (10, 1), "total_interactions": (2, 1)}),
+               dict(source="instagram", samples={"views": (90, 2), "total_interactions": (3, 1)})]
+    row = ov.organic({}, samples, {}, {}, [DAY])[0][1]
+    assert row["views"] == 100 and row["interactions"] == 5
+    assert row["engagement"] == .2 and row["coverage"]["engagement"] == 1
+    paid = ov.paid.metrics("Test", [dict(clicks=0)], True)
+    display = next(paid_rows({"paid": [paid]}))
+    assert display["Clicks"] == "0" and display["Impressions"] == display["CTR"] == "N/A"
