@@ -32,3 +32,43 @@ def test_tables_without_named_export_have_distinct_csv_downloads():
     assert first['key'] != second['key']
     assert first['on_click'] == second['on_click'] == 'ignore'
     assert 'Facebook' in first['data'].decode('utf-8-sig')
+
+
+def test_identical_downloads_in_tabs_and_loops_retain_distinct_stable_keys():
+    from frontend.views import begin_table_render
+
+    def render(amount):
+        begin_table_render()
+        with patch("frontend.views.st") as ui:
+            for name, section in [(None, None), ("same.csv", None), (None, "campaign:one")]:
+                for _ in range(2):
+                    table([{"Spend": amount}], download_name=name, widget_key=section)
+        exports = [call.kwargs for call in ui.download_button.call_args_list]
+        frames = [call.kwargs["key"] for call in ui.dataframe.call_args_list]
+        assert exports[0]["file_name"] == exports[1]["file_name"]
+        assert exports[2]["file_name"] == exports[3]["file_name"] == "same.csv"
+        assert len({x["data"] for x in exports}) == 1
+        keys = frames + [x["key"] for x in exports]
+        assert len(keys) == len(set(keys)) == 12
+        return keys
+
+    assert render(0) == render(42)
+
+
+def test_streamlit_identical_table_downloads_across_tabs():
+    from streamlit.testing.v1 import AppTest
+    app = AppTest.from_string("""
+import streamlit as st
+from frontend.views import begin_table_render, table
+begin_table_render()
+for tab in st.tabs(["Campaigns", "Ads"]):
+    with tab:
+        for i in range(2):
+            table([{"Result": 0}])
+            table([{"Result": 0}], download_name="same.csv")
+""").run()
+    assert not app.exception
+    assert len(app.get("download_button")) == 8
+    app.run()
+    assert not app.exception
+    assert len(app.get("download_button")) == 8

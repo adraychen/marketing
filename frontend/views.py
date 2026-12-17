@@ -1,4 +1,6 @@
 import difflib
+import sys
+from contextvars import ContextVar
 import hashlib
 from collections import defaultdict
 from datetime import date, timedelta
@@ -154,6 +156,29 @@ def pretty(value):
     return str(value or "—").replace("_", " ").title()
 
 
+# A script run may render identical data in multiple tabs or loop iterations.
+# Keep occurrences local to this execution, never global across user sessions.
+_table_slots = ContextVar("dashboard_table_slots", default=None)
+
+
+def begin_table_render():
+    _table_slots.set({})
+
+
+def _table_identity(widget_key, caller):
+    if widget_key is not None:
+        section = f"explicit:{widget_key}"
+    else:
+        section = f"auto:{caller.f_globals.get('__name__')}:{caller.f_code.co_name}:{caller.f_lineno}"
+    slots = _table_slots.get()
+    if slots is None:
+        slots = {}
+        _table_slots.set(slots)
+    ordinal = slots.get(section, 0)
+    slots[section] = ordinal + 1
+    return f"{section}:{ordinal}"
+
+
 def table(rows, download_name=None, *, widget_key=None):
     if not rows:
         st.info("No rows match this view.")
@@ -165,8 +190,8 @@ def table(rows, download_name=None, *, widget_key=None):
         keep = {"Organic media views", "Likes / Reactions", "Total engagements", "Engagement rate"} if (
             download_name.startswith(("organic-content-", "content-review-"))) else set()
         options["column_order"] = [k for k in frame if k in keep or frame[k].notna().any()]
-    if widget_key:
-        options["key"] = f"table:{widget_key}"
+    identity = _table_identity(widget_key, sys._getframe(1))
+    options["key"] = f"table:{identity}"
     st.dataframe(frame, hide_index=True, width="stretch", **options)
     csv = frame.replace("—", None).to_csv(index=False).encode("utf-8-sig")
     if not download_name:
@@ -175,7 +200,7 @@ def table(rows, download_name=None, *, widget_key=None):
     st.download_button(
         "Download table as CSV", data=csv,
         file_name=download_name, mime="text/csv", on_click="ignore",
-        key=f"table-download:{widget_key or download_name}",
+        key=f"table-download:{identity}",
     )
 
 

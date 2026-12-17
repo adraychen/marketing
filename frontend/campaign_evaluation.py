@@ -80,11 +80,11 @@ def show(base, start, end, selected):
             if ai_key in st.session_state:
                 st.write(st.session_state[ai_key]['summary'])
             with st.expander('Tracking diagnostics and data quality'):
-                table(campaign['diagnostics'])
+                table(campaign['diagnostics'], widget_key=prefix + ':diagnostics')
                 for issue in campaign['quality']:
                     st.write('• ' + issue)
             with st.expander('Daily funnel changes'):
-                table(campaign['daily_funnel'])
+                table(campaign['daily_funnel'], widget_key=prefix + ':daily_funnel')
             with st.expander('Variable-cost assumptions'):
                 st.caption('Saved by organization admins. These assumptions affect estimates only; no advertising settings change. '
                            'Product purchase costs come from Shopify variants. Explicit zero means no cost for that component.')

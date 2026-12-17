@@ -14,7 +14,8 @@ if project_root not in sys.path:
 from frontend.client import APIError, call, clear_session, store_session
 from frontend.marketing_overview import show_marketing_overview
 from frontend.reports import show_reports
-from frontend.meta_ads import show_meta_ads
+from frontend.meta_performance import show as show_meta_ads
+from frontend import views
 from frontend.tiktok_ads import show_tiktok_ads
 from frontend.weekly_review import show_weekly_review
 from frontend.views import dashboard, campaigns, content, keywords, drafts, select_ad_account, settings
@@ -44,6 +45,10 @@ def sign_in():
 
 
 def app():
+    # Streamlit can retain old imported modules across a hot deployment.
+    fresh_tables = hasattr(views, "begin_table_render")
+    if fresh_tables:
+        views.begin_table_render()
     health = call("/health", timeout=75)
     mode = health["mode"]
     # A Streamlit hot update can retain imported Python modules from a previous
@@ -58,7 +63,7 @@ def app():
         st.warning("Organic reporting is updating. Wait for both services to finish deploying and restart the Streamlit app if this persists.")
     if mode == "live" and ready and not st.session_state.get("token"):
         st.caption("Reporting version · " + release + (" · Overview 3" if overview_ready else " · Overview updating")
-                   + (" · Meta 1" if health.get("meta_reporting") == "unified-1" else ""))
+                   + (" · Meta 1.1" if fresh_tables and health.get("meta_reporting") == "unified-1" else ""))
     if mode == "live" and not st.session_state.get("token"):
         sign_in()
         return
