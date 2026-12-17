@@ -177,8 +177,21 @@ def fetch(client, config, start, end):
     account = reader.get(account_path, {"fields":ACCOUNT_FIELDS})
     if str(account.get("account_id")) != config["account_id"]:
         raise MetaAdsError("Meta returned a different ad account. Check the paid-ads configuration.")
-    resources = {kind:list(reader.rows(f"{account_path}/{kind}",resource_params(kind)))
-                 for kind in RESOURCE_FIELDS}
+    resources = {}
+    for kind in RESOURCE_FIELDS:
+        params = resource_params(kind)
+        fields = params["fields"]
+        if kind == "campaigns":
+            fields += ",boosted_object_id"
+        if kind == "ads":
+            fields = fields.replace("creative{", "creative{source_instagram_media_id,effective_instagram_media_id,")
+        try:
+            resources[kind] = list(reader.rows(f"{account_path}/{kind}", {**params, "fields": fields}))
+        except MetaAdsError as exc:
+            if fields == params["fields"] or "code=100" not in str(exc):
+                raise
+            # Optional promotion fields vary by Graph version. Keep the established import working.
+            resources[kind] = list(reader.rows(f"{account_path}/{kind}", params))
     for kind, rows in resources.items():
         if len({row["id"] for row in rows}) != len(rows):
             raise MetaAdsError("Meta returned duplicate metadata rows. Previous import was retained.")

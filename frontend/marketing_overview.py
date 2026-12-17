@@ -130,7 +130,8 @@ def show_marketing_overview(base, mode, *, paid_only=False):
         return show(base, mode)
     st.title("All Paid")
     today = datetime.now(ZoneInfo("America/Toronto")).date()
-    initial = st.session_state.pop("paid-window:" + base, (today - timedelta(days=30), today - timedelta(days=1)))
+    initial = st.session_state.pop("paid-window:" + base, st.session_state.get(
+        "paid-saved:" + base, (today - timedelta(days=30), today - timedelta(days=1))))
     dates = st.date_input("Reporting dates", initial,
                           max_value=today - timedelta(days=1), key=f"overview-dates:{base}:{paid_only}")
     if len(dates) != 2:
@@ -140,6 +141,8 @@ def show_marketing_overview(base, mode, *, paid_only=False):
     if end - start > timedelta(days=365):
         st.info("Choose a range of up to 366 days.")
         return
+    st.session_state["paid-saved:" + base] = (start, end)
+    st.session_state["meta-period:"+base] = ("Custom date range", (start, end))
     prior_start, prior_end = previous_period(start, end)
     st.caption(f"{start} to {end} · Previous period {prior_start} to {prior_end}. "
                "Google Ads dates follow each account's reporting time zone.")

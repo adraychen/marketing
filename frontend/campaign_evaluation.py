@@ -51,25 +51,26 @@ def show(base, start, end, selected):
     for campaign in evidence['campaigns']:
         if campaign['campaign_id'] not in selected:
             continue
+        prefix = f"evaluation:{base}:{campaign['campaign_id']}"
         with st.expander(f"{campaign['campaign']} · {campaign['confidence']} confidence", expanded=True):
             st.caption(campaign['confidence_basis'])
             st.write('Meta advertising funnel')
             table([{'Stage': r['stage'], 'Count': r['count'], 'Availability': r['availability'],
                     'Rate from previous stage': r['preceding_stage_rate'], 'Cost per action': r['cost_per_action'],
-                    'Previous period count': r['previous_count'], 'Change': r['change']} for r in campaign['funnel']])
+                    'Previous period count': r['previous_count'], 'Change': r['change']} for r in campaign['funnel']], widget_key=prefix + ':funnel')
             st.caption('Rates are decimal fractions. Later-stage rates are unavailable because these events are not a sequential cohort.')
             st.write('Product destinations and shopping outcomes')
-            table(campaign['destinations'])
-            table(campaign['product_outcomes'])
-            table(campaign['ga4_campaign_outcomes'])
+            table(campaign['destinations'], widget_key=prefix + ':destinations')
+            table(campaign['product_outcomes'], widget_key=prefix + ':product_outcomes')
+            table(campaign['ga4_campaign_outcomes'], widget_key=prefix + ':ga4_campaign_outcomes')
             st.caption(campaign['product_limitation'])
             st.write('Profitability by attribution source')
-            table([campaign['profitability']])
+            table([campaign['profitability']], widget_key=prefix + ':profitability')
             st.write('Recommendations from reported evidence')
-            table(campaign['recommendations'])
+            table(campaign['recommendations'], widget_key=prefix + ':recommendations')
             ai_key = analysis_key(base, start, end, campaign)
             st.caption('Optional AI sends aggregate metrics and diagnostic labels to Groq. Names, URLs, order IDs, and cost-model notes are excluded.')
-            if st.button('Generate campaign AI analysis', key=f"generate-ai:{campaign['campaign_id']}"):
+            if st.button('Generate campaign AI analysis', key=prefix + ":generate"):
                 try:
                     with st.spinner('Analyzing campaign evidence…'):
                         st.session_state[ai_key] = call(f"{base}/meta-ads/campaigns/{campaign['campaign_id']}/analysis", 'POST',
@@ -108,6 +109,6 @@ def show(base, start, end, selected):
                             except APIError as exc:
                                 st.error(str(exc))
     with st.expander('Source coverage and unallocated traffic'):
-        table(evidence['source_snapshots'])
-        table(evidence['unallocated_ga4_traffic'])
+        table(evidence['source_snapshots'], widget_key=base + ':source_snapshots')
+        table(evidence['unallocated_ga4_traffic'], widget_key=base + ':unallocated_ga4_traffic')
         st.caption(f"Unallocated Shopify UTM orders: {evidence['unallocated_shopify_orders']}. Unknown sources are retained.")

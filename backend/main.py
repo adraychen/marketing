@@ -9,6 +9,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from backend import meta_performance, meta_analysis
 from backend import commerce, content_repository, demo, facebook_analytics, meta_ads, repositories as repo
 from backend.auth import Login, Refresh, current_user, session
 from backend.config import MODE
@@ -40,7 +41,7 @@ async def invalid_request(_request, _exc):
 @app.get("/health")
 def health():
     return {"mode": MODE, "organic_policy": POLICY_VERSION, "overview_version": "overview-2026-12-17.1",
-            "review_ai": MODE == "live" and review_ai_enabled()}
+            "meta_reporting": "unified-1", "review_ai": MODE == "live" and review_ai_enabled()}
 
 
 @app.post("/auth/login")
@@ -334,6 +335,34 @@ def instagram_campaigns(org: str, start: date, end: date, membership=Depends(mem
     with httpx.Client(timeout=6, follow_redirects=False) as client:
         reader = meta_ads.Reader(client, config) if config else None
         return delivery(ads, owned, reader)
+
+
+@app.post("/orgs/{org}/meta-ads/performance")
+def paid_meta_performance(org: str, filters: meta_performance.Filters, membership=Depends(member)):
+    if MODE != "live":
+        raise HTTPException(404, "Connect a Meta ads account to report delivery.")
+    try:
+        return meta_performance.report(org, filters)
+    except (ValueError, MetaAdsError) as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@app.post("/orgs/{org}/meta-ads/performance/analysis")
+def paid_meta_analysis(org: str, filters: meta_performance.Filters, level: str, objective: str,
+                       version: str, membership=Depends(member)):
+    if MODE != "live" or membership["role"] != "admin":
+        raise HTTPException(403, "An organization admin must request AI analysis.")
+    if not review_ai_enabled():
+        raise HTTPException(503, "Configure GROQ_API_KEY on the backend for optional AI analysis.")
+    report = paid_meta_performance(org, filters, membership)
+    if report["version"] != version:
+        raise HTTPException(409, "The import changed. Refresh the performance report before analyzing it.")
+    try:
+        return meta_analysis.analyze(report, level, objective)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except ReviewAIError:
+        raise HTTPException(503, "Analysis unavailable. The stored performance figures remain available.") from None
 
 
 @app.post("/orgs/{org}/meta-ads/sync")

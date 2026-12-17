@@ -57,7 +57,8 @@ def app():
     if mode == "live" and not ready:
         st.warning("Organic reporting is updating. Wait for both services to finish deploying and restart the Streamlit app if this persists.")
     if mode == "live" and ready and not st.session_state.get("token"):
-        st.caption("Reporting version · " + release + (" · Overview 3" if overview_ready else " · Overview updating"))
+        st.caption("Reporting version · " + release + (" · Overview 3" if overview_ready else " · Overview updating")
+                   + (" · Meta 1" if health.get("meta_reporting") == "unified-1" else ""))
     if mode == "live" and not st.session_state.get("token"):
         sign_in()
         return
@@ -129,6 +130,9 @@ def app():
         platform = st.radio("Paid platform", platforms, horizontal=True, key=f"paid:{org_id}")
         if platform == "All Paid":
             show_marketing_overview(base, mode, paid_only=True)
+            return
+        if platform in ("Meta Ads", "Facebook Ads", "Instagram Ads") and mode == "live" and health.get("meta_reporting") != "unified-1":
+            st.info("Meta reporting is updating. Retry after the API release finishes.")
             return
         if platform in ("Facebook Ads", "Instagram Ads"):
             show_meta_ads(base, mode, platform.split()[0].lower())

@@ -1,0 +1,403 @@
+"""One reporting grain for all three paid Meta pages. No live provider calls."""
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+from hashlib import sha256
+import json
+from math import fsum
+from typing import Literal
+from urllib.parse import parse_qs
+
+from pydantic import BaseModel, Field
+
+from backend import meta_ads
+from backend.metrics import previous_period, ratio
+from backend.order_attribution import classify
+from backend.organic_scope import REPORT_ZONE, measurement
+from backend.repositories import database
+
+TYPES = ("Conventional ads", "Boosted posts", "Unclassified ads")
+LEVELS = ("Platforms", "Campaigns", "Ad sets", "Ads and creative", "Ad types")
+KEYS = dict(zip(LEVELS, ("publisher_platform", "campaign_id", "adset_id", "ad_id", "kind")))
+ACTIONS = {
+    "landing": "landing_page_view", "reactions": "post_reaction", "comments": "comment",
+    "shares": "post", "saves": "onsite_conversion.post_save", "engagement": "post_engagement",
+    "profile": "profile_visit", "leads": "lead", "registrations": "offsite_conversion.fb_pixel_complete_registration",
+    "carts": "offsite_conversion.fb_pixel_add_to_cart", "checkouts": "offsite_conversion.fb_pixel_initiate_checkout",
+    "video": "video_view", "product_views": "offsite_conversion.fb_pixel_view_content",
+}
+BASE = ("spend", "impressions", "clicks", "inline_link_clicks", "website_purchases", "website_purchase_value")
+RATES = {
+    "cpm": ("spend", "impressions"), "ctr": ("clicks", "impressions"),
+    "link_ctr": ("inline_link_clicks", "impressions"), "cpc": ("spend", "clicks"),
+    "link_cpc": ("spend", "inline_link_clicks"), "meta_cpa": ("spend", "website_purchases"),
+    "meta_roas": ("website_purchase_value", "spend"), "shop_cpa": ("spend", "orders"),
+    "shop_roas": ("sales", "spend"), "engagement_rate": ("engagement", "impressions"),
+    "cpe": ("spend", "engagement"), "cpl": ("spend", "leads"),
+}
+EXTERNAL = ("orders", "sales", "visits", "new_customers", "newsletter", "gross_margin")
+METRICS = (*BASE, "reach", "frequency", *ACTIONS, *EXTERNAL, *RATES)
+
+
+class Filters(BaseModel):
+    start: date | None = None
+    end: date
+    platform: str = Field(default="", max_length=80)
+    campaigns: list[str] = Field(default_factory=list, max_length=1000)
+    kind: Literal["", "Conventional ads", "Boosted posts", "Unclassified ads"] = ""
+
+
+def creative_info(ad, published):
+    creative = ad.get("creative") or {}
+    ids = [str(creative[k]) for k in ("object_story_id", "effective_object_story_id",
+           "source_instagram_media_id", "effective_instagram_media_id") if creative.get(k)]
+    original = next((key for key in ids if key in published), None)
+    spec = creative.get("object_story_spec") or {}
+    assets = creative.get("asset_feed_spec") or {}
+    if ad.get("is_boosted_post") is True or ad.get("boosted_post_id"):
+        kind, reason = TYPES[1], "Explicit promotion metadata"
+        original = original or ad.get("boosted_post_id")
+    elif original or creative.get("object_story_id") or creative.get("source_instagram_media_id"):
+        kind, reason = TYPES[2], "Existing post association alone cannot prove a boost"
+    elif any(spec.get(k) for k in ("link_data", "video_data", "photo_data", "template_data")) or (
+            assets.get("bodies") and (assets.get("images") or assets.get("videos"))):
+        kind, reason = TYPES[0], "Ad-built story or dynamic creative assets"
+    else:
+        kind, reason = TYPES[2], "Insufficient promotion evidence"
+    return dict(kind=kind, basis=reason, content_id=original, story_ids=ids)
+
+
+def normalize(row, info):
+    result = {**row, **info}
+    actions = defaultdict(list)
+    for entry in row.get("actions") or []:
+        try:
+            value = float(entry["value"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if measurement(value):
+            actions[entry["action_type"]].append(value)
+    for name, action in ACTIONS.items():
+        values = actions[action]
+        result[name] = values[0] if len(values) == 1 else None
+    if measurement(row.get("landing_page_views")):
+        result["landing"] = row["landing_page_views"]
+    return result
+
+
+def aggregate(rows, complete, outcomes=(), external_ok=None):
+    """Positive subtotals are useful. Missing observations cannot establish zero or a ratio."""
+    values, partial, counts = {}, [], {}
+    settings = sorted({r.get("attribution_setting") or "Unknown" for r in rows})
+    for key in (*BASE, *ACTIONS):
+        valid = [r[key] for r in rows if measurement(r.get(key))]
+        counts[key] = len(valid)
+        subtotal = fsum(valid) if valid else None
+        if valid and (len(valid) != len(rows) or not complete):
+            partial.append(key)
+            if not subtotal:
+                subtotal = None
+        if key in ("website_purchases", "website_purchase_value") and len(settings) > 1:
+            subtotal = None
+        values[key] = subtotal
+    for key in ("reach", "frequency"):
+        values[key] = rows[0][key] if len(rows) == 1 and measurement(rows[0].get(key)) else None
+        if values[key] is not None and not complete:
+            partial.append(key)
+    for key in EXTERNAL:
+        valid = [r[key] for r in outcomes if measurement(r.get(key))]
+        values[key] = fsum(valid) if valid else None
+        if valid and not (external_ok or {}).get(key):
+            partial.append(key)
+    for key, (num, den) in RATES.items():
+        value = ratio(values[num], values[den]) if num not in partial and den not in partial else None
+        values[key] = value * 1000 if key == "cpm" and value is not None else value
+    return dict(values=values, partial=partial, reported=counts, rows=len(rows), settings=settings,
+                days=len({r["day"] for r in rows}), complete=complete,
+                objectives=sorted({r["objective"] for r in rows}), types=sorted({r["kind"] for r in rows}))
+
+
+def tag_index(ads):
+    index = defaultdict(set)
+    for ad in ads:
+        tags = parse_qs((ad.get("creative") or {}).get("url_tags") or "")
+        for campaign in tags.get("utm_campaign", []):
+            index[campaign, ""].add(ad["id"])
+            for content in tags.get("utm_content", []):
+                index[campaign, content].add(ad["id"])
+    return index
+
+
+def identify(tags, ads, index):
+    """Only propagate a dimension shared by all possible matches. Tags can be reused."""
+    campaign, content = tags.get("campaign"), tags.get("content")
+    ids = index.get((campaign, content)) or index.get((campaign, "")) or set()
+    if tags.get("term") in ids:
+        ids = {tags["term"]}
+    matches = [ads[i] for i in ids]
+    result = {}
+    for field, name in (("id", "ad_id"), ("adset_id", "adset_id"), ("campaign_id", "campaign_id"), ("kind", "kind")):
+        options = {m.get(field) for m in matches}
+        if len(options) == 1:
+            result[name] = options.pop()
+    return result
+
+
+def fetch_sources(org, first, end):
+    """Read only measurement fields. Never expose journey records, order IDs or UTMs to the UI."""
+    with database() as cur:
+        cur.execute("set transaction isolation level repeatable read, read only")
+        cur.execute("select external_id from marketing_content_items where organization_id=%s and source in ('facebook','instagram')", (org,))
+        published = {r["external_id"] for r in cur.fetchall()}
+        cur.execute("""select * from marketing_commerce_coverage where organization_id=%s
+                       and source in ('shopify_orders','ga4_store')""", (org,))
+        sources = defaultdict(list)
+        for r in cur.fetchall():
+            sources[r["source"]].append(r)
+        coverage, events = {}, []
+        for source, configs in sources.items():
+            if len(configs) != 1:
+                continue
+            config = configs[0]
+            if config["timezone"] not in ("America/Toronto", "America/New_York"):
+                continue
+            coverage[source] = config
+            if source == "shopify_orders":
+                cur.execute("""select (created_at at time zone 'America/Toronto')::date as day,
+                    amount, currency, utm, report, journey, to_jsonb(o)->'evaluation' as evaluation
+                    from marketing_shopify_orders o
+                    left join marketing_order_attribution using (organization_id,shop,order_id)
+                    where organization_id=%s and shop=%s and eligible
+                    and (created_at at time zone 'America/Toronto')::date between %s and %s""",
+                    (org, config["account"], first, end))
+                orders = cur.fetchall()
+                variants = {}
+                cur.execute("select to_regclass('public.marketing_evaluation_snapshots') as available")
+                if cur.fetchone()["available"]:
+                    cur.execute("""select data from marketing_evaluation_snapshots where organization_id=%s
+                                   and account=%s and source='shopify_products'""", (org, config["account"]))
+                    variants = {v["id"]: v for r in cur.fetchall() for v in r["data"].get("variants", [])}
+                for order in orders:
+                    report, journey = order["report"] or {}, order["journey"] or {}
+                    platform, traffic = classify(report, journey, order["utm"])
+                    if traffic != "Paid" or platform not in ("Instagram", "Facebook", "Meta Ads", "Meta"):
+                        continue
+                    tags = {k: report.get("utm_"+k) or order["utm"].get(k) for k in ("campaign","content","term")}
+                    events.append(dict(day=str(order["day"]), publisher_platform=platform.lower(), tags=tags,
+                                       orders=1, sales=float(order["amount"]) if order["currency"] == "CAD" else None,
+                                       gross_margin=margin(order, variants)))
+            else:
+                cur.execute("""select day,source,campaign,sum((metrics->>'sessions')::numeric) as sessions
+                    from marketing_ga4_store_daily where organization_id=%s and property_id=%s
+                    and day between %s and %s and lower(source) in ('facebook','instagram','meta','fb','ig')
+                    and lower(medium) in ('paid_social','paid','cpc','ppc')
+                    group by day,source,campaign""", (org, config["account"], first, end))
+                for r in cur.fetchall():
+                    if measurement(r["sessions"]):
+                        events.append(dict(day=str(r["day"]), tags={"campaign":r["campaign"]}, visits=float(r["sessions"])))
+        return published, coverage, events
+
+
+def margin(order, variants):
+    detail = order.get("evaluation") or {}
+    lines = detail.get("line_items") or {}
+    tax = detail.get("tax") or {}
+    if not lines.get("nodes") or lines.get("pageInfo", {}).get("hasNextPage", True) or tax.get("currencyCode") != "CAD" or order["currency"] != "CAD":
+        return None
+    costs = []
+    for item in lines["nodes"]:
+        variant = variants.get((item.get("variant") or {}).get("id"), {})
+        cost = (variant.get("inventoryItem") or {}).get("unitCost") or {}
+        if cost.get("currencyCode") != "CAD" or not cost.get("amount"):
+            return None
+        costs.append(float(cost["amount"]) * item["currentQuantity"])
+    return float(order["amount"]) - float(tax["amount"]) - fsum(costs)
+
+
+def matches(row, filters):
+    return (not filters.campaigns or row.get("campaign_id") in filters.campaigns) and (
+        not filters.kind or row.get("kind") == filters.kind)
+
+
+def group(rows, key):
+    groups = defaultdict(list)
+    for row in rows:
+        if row.get(key):
+            groups[row[key]].append(row)
+    return groups
+
+
+def period(data, sources, filters, start, end):
+    first, last = str(start), str(end)
+    account = data["account"]
+    state = data.get("platform_status") or {}
+    complete = str(account["synced_from"]) <= first <= last <= str(account["synced_through"])
+    split_ok = bool(state.get("start") and state.get("end") and state["start"] <= first <= last <= state["end"])
+    events, coverage = sources
+    in_period = [r for r in events if first <= r["day"] <= last]
+    outcomes = [r for r in in_period if matches(r, filters) and (
+        not filters.platform or filters.platform == r.get("publisher_platform"))]
+    scoped = {}
+    for key, source in (("orders", "shopify_orders"), ("sales", "shopify_orders"), ("visits", "ga4_store")):
+        c = coverage.get(source)
+        scoped[key] = bool(c and c["start_day"] <= start <= end <= c["end_day"] and
+                           all(matches(e, filters) or (not filters.campaigns or e.get("campaign_id"))
+                               and (not filters.kind or e.get("kind")) for e in in_period if key in e))
+
+    def select(field):
+        return [r for r in data[field] if first <= r["day"] <= last and matches(r, filters)
+                and (not filters.platform or field == "daily" or r["publisher_platform"] == filters.platform)]
+
+    parts = select("platform_daily")
+    rows = parts if filters.platform else select("daily")
+    if filters.platform:
+        complete = complete and split_ok
+    levels = {}
+    for level, key in {**KEYS, "Total": None, "Daily": "day"}.items():
+        delivery = parts if level == "Platforms" else rows
+        by_key = group(delivery, key) if key else {"Total": rows}
+        evidence = group(outcomes, key) if key else {"Total": outcomes}
+        totals = {}
+        for identifier in sorted(by_key.keys() | evidence.keys()):
+            entries = by_key.get(identifier, [])
+            linked = evidence.get(identifier, [])
+            if level == "Platforms" and not entries and identifier not in ("facebook", "instagram"):
+                continue
+            ok = complete and (level != "Platforms" or split_ok)
+            ext = {k: valid and (not key or all(r.get(key) for r in outcomes if k in r))
+                   for k, valid in scoped.items()}
+            if level == "Platforms":
+                ext["visits"] = False
+            totals[identifier] = aggregate(entries, ok, linked, ext)
+        levels[level] = totals
+    return levels, parts, rows
+
+
+def change(current, previous):
+    absolute, percent = {}, {}
+    for k in METRICS:
+        a, b = current["values"][k], previous["values"][k]
+        if (a is None or b is None or k in current["partial"] or k in previous["partial"]
+                or not current["complete"] or not previous["complete"] or
+                (k in ("website_purchases", "website_purchase_value", "meta_cpa", "meta_roas") and
+                 current["settings"] != previous["settings"])):
+            continue
+        absolute[k] = a-b
+        percent[k] = ratio(a-b, b)
+    return absolute, percent
+
+
+def build(data, sources, filters, start):
+    end = filters.end
+    before, until = previous_period(start, end)
+    account = data["account"]
+    campaigns = {r["id"]: r for r in data["campaigns"]}
+    sets = {r["id"]: r for r in data["adsets"]}
+    published, coverage, events = sources
+    ads = {}
+    for ad in data["ads"]:
+        campaign = campaigns.get(ad.get("campaign_id"), {})
+        info = creative_info(ad, published)
+        boosted = str(campaign.get("boosted_object_id") or "")
+        if boosted and boosted != "0":
+            linked = any(x == boosted or x.endswith("_"+boosted) for x in info["story_ids"])
+            info.update(kind=TYPES[1] if linked else TYPES[2],
+                        basis="Campaign boost matches creative" if linked else "Boost target not matched to ad",
+                        content_id=boosted if linked else info["content_id"])
+        ads[ad["id"]] = {**ad, **info}
+    tags = tag_index(ads.values())
+    events = [{**identify(r["tags"], ads, tags), **{k:v for k,v in r.items() if k != "tags"}} for r in events]
+    prepared = dict(data)
+    for field in ("daily", "platform_daily"):
+        prepared[field] = []
+        seen = set()
+        for row in data.get(field, []):
+            key = (row["day"], row["ad_id"], row.get("publisher_platform"))
+            if key in seen:
+                raise ValueError("Duplicate delivery grain in saved Meta data.")
+            seen.add(key)
+            ad = ads.get(row["ad_id"], {})
+            info = dict(kind=ad.get("kind", TYPES[2]),
+                        objective=campaigns.get(row["campaign_id"], {}).get("objective") or "Unknown")
+            prepared[field].append(normalize(row, info))
+    current, parts, rows = period(prepared, (events, coverage), filters, start, end)
+    previous, _, _ = period(prepared, (events, coverage), filters, before, until)
+    lookup = {"Campaigns": campaigns, "Ad sets": sets, "Ads and creative": ads}
+    levels = {}
+    empty = aggregate([], False)
+    for level, groups in current.items():
+        records = []
+        identifiers = groups.keys() | previous[level].keys()
+        if level == "Daily":
+            identifiers = set(groups) | {str(start + (date.fromisoformat(k) - before)) for k in previous[level]}
+        for key in sorted(identifiers):
+            now = groups.get(key, empty)
+            prior_key = key
+            if level == "Daily":
+                if not str(start) <= key <= str(end):
+                    continue
+                prior_key = str(before + (date.fromisoformat(key)-start))
+            prior = previous[level].get(prior_key, empty)
+            delta, pct = change(now, prior)
+            item = lookup.get(level, {}).get(key, {})
+            label = item.get("name") or (key.replace("_"," ").title() if level == "Platforms" else key)
+            records.append(dict(id=key, label=label, current=now, previous=prior, absolute=delta, percent=pct,
+                                campaign_id=key if level == "Campaigns" else item.get("campaign_id"),
+                                adset_id=key if level == "Ad sets" else item.get("adset_id"),
+                                ad_id=key if level == "Ads and creative" else None,
+                                status=item.get("effective_status") or item.get("status"),
+                                content_id=item.get("content_id"), basis=item.get("basis")))
+        levels[level] = records
+    active = {r["campaign_id"] for r in rows}
+    if not filters.platform:
+        active.update(c["id"] for c in campaigns.values() if (not filters.campaigns or c["id"] in filters.campaigns)
+                      and not filters.kind and str(c.get("start_time") or "")[:10] <= str(end)
+                      and (not c.get("stop_time") or c["stop_time"][:10] >= str(start)))
+    metadata = {"Campaigns": [c for cid,c in campaigns.items() if cid in active],
+                "Ad sets": [s for k,s in sets.items() if k in current["Ad sets"]],
+                "Ads and creative": [a for k,a in ads.items() if k in current["Ads and creative"]]}
+    all_parts = [r for r in prepared["platform_daily"] if str(start) <= r["day"] <= str(end)]
+    options = sorted({r["publisher_platform"] for r in all_parts} | {"facebook","instagram"})
+    daily = []
+    for name, deliveries in group(parts, "publisher_platform").items():
+        days = group(deliveries, "day")
+        for day, entries in sorted(days.items()):
+            daily.append(dict(day=day, platform=name, **aggregate(entries, True)["values"]))
+    flagged = [dict(day=r["day"], ad_id=r["ad_id"], platform=r["publisher_platform"],
+                    clicks=r["clicks"], inline_link_clicks=r["inline_link_clicks"])
+               for r in parts if measurement(r.get("clicks")) and measurement(r.get("inline_link_clicks"))
+               and r["inline_link_clicks"] > r["clicks"]]
+    from backend.meta_platforms import reconcile
+    issues = reconcile(rows, parts) if not filters.platform else []
+    scope = dict(start=str(start), end=str(end), previous_start=str(before), previous_end=str(until),
+                 timezone="America/Toronto", currency=account["data"]["currency"], account_id=account["account_id"],
+                 platform=filters.platform or "All Meta placements", campaign_filter=sorted(filters.campaigns),
+                 ad_type=filters.kind or "All paid ads", synced_at=str(account["synced_at"]))
+    payload = dict(scope=scope, levels=levels, metadata=metadata, platforms=options,
+                   campaigns=[dict(id=c["id"], name=c.get("name"), status=c.get("effective_status") or c.get("status"))
+                              for c in campaigns.values()], daily=daily, flagged=flagged, issues=issues,
+                   external={k:[str(v["start_day"]),str(v["end_day"])] for k,v in coverage.items()})
+    payload["version"] = sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
+    return payload
+
+
+def report(org, filters):
+    if filters.end >= datetime.now(REPORT_ZONE).date() or filters.start and filters.start > filters.end:
+        raise ValueError("Select completed Toronto dates in chronological order.")
+    start = filters.start
+    if not start:
+        with database() as cur:
+            cur.execute("""select least(min(synced_from),min(day)) as first from marketing_meta_ads_accounts
+                          left join marketing_meta_ads_daily using(organization_id,account_id)
+                          where organization_id=%s""", (org,))
+            start = cur.fetchone()["first"] or filters.end
+    if start < date(2000, 1, 1) or start > filters.end:
+        raise ValueError("Select dates within the available reporting history.")
+    first = previous_period(start, filters.end)[0]
+    data = meta_ads.report(org, first, filters.end)
+    if not data["account"]:
+        raise ValueError("No stored Meta import.")
+    if data["account"]["data"].get("timezone_name") not in ("America/Toronto", "America/New_York"):
+        raise ValueError("Account-day totals cannot be safely rebucketed to Toronto dates.")
+    if data["account"]["data"].get("currency") != "CAD":
+        raise ValueError("This report requires a CAD ad account.")
+    return build(data, fetch_sources(org, first, filters.end), filters, start)

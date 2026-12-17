@@ -154,7 +154,7 @@ def pretty(value):
     return str(value or "—").replace("_", " ").title()
 
 
-def table(rows, download_name=None):
+def table(rows, download_name=None, *, widget_key=None):
     if not rows:
         st.info("No rows match this view.")
         return
@@ -165,6 +165,8 @@ def table(rows, download_name=None):
         keep = {"Organic media views", "Likes / Reactions", "Total engagements", "Engagement rate"} if (
             download_name.startswith(("organic-content-", "content-review-"))) else set()
         options["column_order"] = [k for k in frame if k in keep or frame[k].notna().any()]
+    if widget_key:
+        options["key"] = f"table:{widget_key}"
     st.dataframe(frame, hide_index=True, width="stretch", **options)
     csv = frame.replace("—", None).to_csv(index=False).encode("utf-8-sig")
     if not download_name:
@@ -173,7 +175,7 @@ def table(rows, download_name=None):
     st.download_button(
         "Download table as CSV", data=csv,
         file_name=download_name, mime="text/csv", on_click="ignore",
-        key=f"table-download:{download_name}",
+        key=f"table-download:{widget_key or download_name}",
     )
 
 
