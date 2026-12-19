@@ -158,10 +158,12 @@ def pretty(value):
 
 # A script run may render identical data in multiple tabs or loop iterations.
 # Keep occurrences local to this execution, never global across user sessions.
+full_report = ContextVar("full_report", default=False)
 _table_slots = ContextVar("dashboard_table_slots", default=None)
 
 
 def begin_table_render():
+    full_report.set(False)
     _table_slots.set({})
 
 
@@ -192,6 +194,10 @@ def table(rows, download_name=None, *, widget_key=None):
         options["column_order"] = [k for k in frame if k in keep or frame[k].notna().any()]
     identity = _table_identity(widget_key, sys._getframe(1))
     options["key"] = f"table:{identity}"
+    if full_report.get():
+        options.pop("placeholder",None)
+        st.dataframe(frame.astype(object).where(frame.notna(),"N/A").astype(str),hide_index=True,width="stretch",**options)
+        return
     st.dataframe(frame, hide_index=True, width="stretch", **options)
     csv = frame.replace("—", None).to_csv(index=False).encode("utf-8-sig")
     if not download_name:

@@ -99,13 +99,15 @@ def test_demo_launch_and_all_pages(tmp_path, monkeypatch):
         assert not app.exception and not app.error
         assert app.title[0].value == "Organic Marketing"
         assert tuple(app.date_input[0].value) == (start, end)
-        assert next(w for w in app.radio if w.label == "Content performance basis").value == "Lifetime Performance"
+        basis = next(w for w in app.radio if w.label == "Content performance basis")
+        assert basis.value == "Selected Period Performance"
+        basis.set_value("Lifetime Performance").run()
         cutoff = next(w for w in app.radio if w.label == "Lifetime observation")
         assert cutoff.value == "Through selected end date"
         cutoff.set_value("Latest available").run()
         assert not app.exception and not app.error
         assert next(w for w in app.radio if w.label == "Lifetime observation").value == "Latest available"
-        assert any(button.label == "Download table as CSV" for button in app.get("download_button"))
+        assert [button.label for button in app.get("download_button")] == ["Download Full Report"]
 
         next(w for w in app.checkbox if w.label == "Open existing content tools").check().run()
         assert not app.exception and not app.error

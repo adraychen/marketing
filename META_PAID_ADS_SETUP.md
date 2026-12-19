@@ -1,5 +1,9 @@
 # Connect Okoo paid Meta ads
 
+## Overview 3 purchase coverage
+
+[Overview](OVERVIEW.md) uses the website purchase action `offsite_conversion.fb_pixel_purchase`. Do not sum overlapping Meta purchase categories. When rows share one attribution setting but purchase reporting is incomplete, a positive reported subtotal appears as partial and CPA stays N/A. Missing counts do not establish zero. All Paid labels this subtotal separately. Shopify orders and Meta purchases use independent attribution and must never be added together.
+
 This integration reads ad account **2966294073730346** in the Shopify business portfolio. It imports all Meta placements in that ad account, including Instagram when used. Organic Facebook Page credentials and metrics remain separate. No Meta campaigns, budgets, permissions, or ads are modified.
 
 ## 1. Apply the migration
@@ -67,3 +71,7 @@ This dedicated check reads the configured account, full campaign/ad-set/ad/creat
 ### Metadata failures with subcode 1815001
 
 The connector excludes `DELETED` from the campaign, ad-set, and ad account-list status filters. The previous filter included it on all three edges, producing the observed HTTP 400 / code 100 / subcode 1815001 failures. Archived, paused, and active resources remain requested. Historical Insights are fetched separately without that filter, and inaccessible metadata stays labeled unavailable. After deploying this correction, rerun `--diagnose-meta` to verify the live metadata queries, then run the normal sync. A successful one-day Insights probe with zero rows does not establish zero delivery across the full import period. Token settings and database schema do not change for this fix.
+
+## Unified report release
+
+The pending [unified reporting update](UNIFIED_REPORTING.md) extends the existing Meta Ads implementation. Apply the paid enquiry migration before enabling the new contact form. No change to the Meta import schedule or permissions is required. Campaign, ad set, ad and creative format rows are different groupings of the same delivery. Excel and CSV ZIP use the same report data.

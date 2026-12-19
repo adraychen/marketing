@@ -11,3 +11,4 @@ tzdata>=2025.1
 pytest>=8,<10
 
 cryptography>=46,<51
+XlsxWriter>=3.2,<4

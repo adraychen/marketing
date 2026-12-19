@@ -6,7 +6,7 @@ import json
 from zoneinfo import ZoneInfo
 
 import pandas as pd
-import plotly.graph_objects as go
+from frontend import reporting
 import streamlit as st
 
 from backend.meta_analysis import OBJECTIVES
@@ -15,6 +15,7 @@ from frontend.client import APIError, call
 
 PERIODS = ("Last 7 days", "Last 30 days", "Last 90 days", "Lifetime", "Custom date range")
 LABELS = {
+    "enquiries":"Verified product enquiries", "qualified_leads":"Qualified leads",
     "spend":"Spend", "impressions":"Impressions", "inline_link_clicks":"Link clicks", "link_cpc":"Cost per link click",
     "website_purchases":"Meta purchases", "website_purchase_value":"Meta purchase value", "meta_cpa":"Meta CPA",
     "meta_roas":"Meta ROAS", "orders":"Shopify orders", "sales":"Shopify sales", "shop_cpa":"Shopify CPA",
@@ -65,14 +66,14 @@ def safe(value):
     return value
 
 
-def export_csv(report, level):
-    result = StringIO(newline="")
-    writer = None
+def export_rows(report, level):
     for r in report["levels"][level] + report["levels"]["Total"]:
         scope = report["scope"]
         row = {**scope, "level":level, "item":r["label"], "platform":r["id"] if level=="Platforms" and r["id"]!="Total" else scope["platform"],
                "attribution":"Meta website pixel / Shopify last non-direct click with last visit fallback / GA4 paid sessions",
                "source_windows":report["external"], "rates":"fractions", "data_version":report["version"]}
+        if level=="Daily" and r["id"]!="Total" and scope["previous_start"]:
+            row["previous_date"]=str(date.fromisoformat(scope["previous_start"])+(date.fromisoformat(r["id"])-date.fromisoformat(scope["start"])))
         row.update({k:r[k] for k in ("campaign_id","adset_id","ad_id","content_id","basis","status")})
         for period in ("current", "previous"):
             sample = r[period]
@@ -84,6 +85,13 @@ def export_csv(report, level):
             row[k+"_previous"] = r["previous"]["values"][k]
             row[k+"_change"] = r["absolute"].get(k)
             row[k+"_change_pct"] = r["percent"].get(k)
+        yield row
+
+
+def export_csv(report,level):
+    result = StringIO(newline="")
+    writer = None
+    for row in export_rows(report,level):
         if writer is None:
             writer = csv.DictWriter(result, fieldnames=list(row))
             writer.writeheader()
@@ -94,7 +102,7 @@ def export_csv(report, level):
 def performance_table(report, level, prefix):
     records = report["levels"][level] + report["levels"]["Total"]
     heading = {"Daily":"Day", "Platforms":"Platform", "Campaigns":"Campaign", "Ad sets":"Ad set",
-               "Ads and creative":"Ad", "Ad types":"Ad type"}[level]
+               "Ads and creative":"Ad", "Ad types":"Ad type","Creative formats":"Format"}[level]
     rows = []
     for r in records:
         sample = r["current"]
@@ -106,9 +114,6 @@ def performance_table(report, level, prefix):
     key = f"{prefix}:{level}"
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", key=key+":metrics",
                  column_config={heading:st.column_config.TextColumn(pinned=True)})
-    st.download_button("Download Performance Report" if level=="Platforms" else "Download "+level+" CSV",
-                       export_csv(report, level), file_name=f"meta-{level.lower().replace(' ','-')}-{report['scope']['end']}.csv",
-                       mime="text/csv", key=key+":csv", on_click="ignore")
 
 
 def dates(base, prefix):
@@ -116,6 +121,8 @@ def dates(base, prefix):
     end = today - timedelta(days=1)
     custom = (end-timedelta(days=29),end)
     state = "meta-period:"+base
+    if prefix.startswith("organic:") and st.session_state.get("organic-window:"+base):
+        st.session_state[state] = PERIODS[-1],st.session_state.pop("organic-window:"+base)
     name, bounds = st.session_state.get(state, (PERIODS[1], custom))
     name = st.radio("Reporting period", PERIODS, index=PERIODS.index(name), horizontal=True, key=prefix+":period")
     if name == PERIODS[-1]:
@@ -148,11 +155,21 @@ def filters_for(base, prefix, placement, window):
     campaigns = columns[1].multiselect("Campaigns", list(names), format_func=names.get,
                                          placeholder="All campaigns",key=prefix+":campaigns")
     kind = columns[2].selectbox("Ad type", ["",*TYPES], format_func=lambda k:k or "All paid ads",key=prefix+":kind")
-    filters = dict(window, platform=platform, campaigns=campaigns, kind=kind)
-    report = request(base, filters) if platform or campaigns or kind else options
+    def choose(column,level,field,parents):
+        items = {r["id"]:(r.get("name") or "Unnamed")[:52]+" · "+r["id"] for r in options["metadata"][level]
+                 if not parents or r.get(field) in parents}
+        return column.multiselect(level,list(items),format_func=items.get,key=prefix+":"+level)
+    a,b = st.columns(2)
+    sets = choose(a,"Ad sets","campaign_id",campaigns)
+    ads = choose(b,"Ads and creative","adset_id" if sets else "campaign_id",sets or campaigns)
+    filters = dict(window, ads=ads,adsets=sets,platform=platform, campaigns=campaigns, kind=kind)
+    report = request(base, filters) if platform or campaigns or kind or ads or sets else options
     scope = report["scope"]
-    st.session_state["paid-saved:"+base] = (date.fromisoformat(scope["start"]), date.fromisoformat(scope["end"]))
-    st.caption(f"{scope['start']} – {scope['end']}  ·  Previous {scope['previous_start']} – {scope['previous_end']}  ·  America/Toronto  ·  CAD")
+    if window["start"]:
+        st.session_state["paid-saved:"+base] = (date.fromisoformat(scope["start"]), date.fromisoformat(scope["end"]))
+    previous = f"Previous {scope['previous_start']} – {scope['previous_end']}" if scope["previous_start"] else "Lifetime · no previous period"
+    st.caption(f"{scope['start']} – {scope['end']}  ·  {previous}  ·  America/Toronto  ·  CAD")
+    st.caption("Delivery dates include older ads. Creation dates, when reported, appear under Settings and identifiers.")
     return filters, report
 
 
@@ -169,37 +186,29 @@ def cards(report):
     st.caption("* Reported subtotal. N/A means unavailable or incompatible. Meta website purchases and Shopify orders use separate attribution models.")
 
 
-def chart(report, prefix):
-    keys = ("spend","impressions","reach","inline_link_clicks","link_cpc","cpc","website_purchases","sales","website_purchase_value")
-    field = st.selectbox("Daily metric", keys, format_func=LABELS.get, key=prefix+":measure")
+def chart(report,prefix):
     scope = report["scope"]
-    dates = pd.date_range(scope["start"],scope["end"]).strftime("%Y-%m-%d").tolist()
-    series = {"total":{r["id"]:r["current"]["values"][field] for r in report["levels"]["Daily"]}}
-    if scope["platform"] != "All Meta placements":
-        series = {scope["platform"]:series["total"]}
-    elif field != "sales":
+    start,end = date.fromisoformat(scope["start"]),date.fromisoformat(scope["end"])
+    values = {label:{} for label in LABELS.values()}
+    for r in report["levels"]["Daily"]:
+        for key,label in LABELS.items():
+            values[label][r["id"]] = r["current"]["values"][key]
+            if scope["previous_start"]:
+                before = date.fromisoformat(r["id"])-(end-start)-timedelta(days=1)
+                values[label][str(before)] = r["previous"]["values"][key]
+    placements = {}
+    if scope["platform"]=="All Meta placements":
         for row in report["daily"]:
-            series.setdefault(row["platform"],{})[row["day"]] = row[field]
-    fig = go.Figure()
-    for name,values in series.items():
-        if any(v is not None for v in values.values()):
-            fig.add_scatter(x=dates, y=[values.get(d) for d in dates], name=name.replace("_"," ").title(),
-                            mode="lines+markers", connectgaps=False, line_color=COLORS.get(name))
-    if fig.data:
-        fig.update_layout(height=320, margin=dict(l=0,r=10,t=10,b=0), legend_orientation="h",
-                          yaxis_title="CAD" if field in MONEY else LABELS[field], hovermode="x unified")
-        st.plotly_chart(fig,width="stretch",key=prefix+":daily")
-    else:
-        st.info("No valid daily values for this metric and selection.")
-    st.caption("Gaps indicate missing values. Reach and frequency require a single source observation. Daily totals include reported values only.")
+            for key,label in LABELS.items():
+                if key not in ("sales","orders","visits","enquiries"):
+                    placements.setdefault(label,{}).setdefault(row["platform"],{})[row["day"]]=row[key]
+    reporting.trends(values,start,end,not scope["previous_start"],prefix,scope["reporting_basis"],placements)
     performance_table(report, "Daily", prefix)
 
 
 def details(report, prefix):
-    tabs = st.tabs(["Daily performance","Campaign performance","Ad sets","Ads and creative","Ad types"])
-    with tabs[0]:
-        chart(report, prefix)
-    for tab,level in zip(tabs[1:], LEVELS[1:]):
+    tabs = st.tabs(list(LEVELS[1:]))
+    for tab,level in zip(tabs, LEVELS[1:]):
         with tab:
             performance_table(report, level, prefix)
             metadata = report["metadata"].get(level, [])
@@ -227,19 +236,20 @@ def details(report, prefix):
                                  width="stretch",key=prefix+":"+level+":settings")
 
 
-def analysis(base, report, filters, prefix):
+def analysis(base, report, filters, prefix, organic=False):
+    from backend.reporting import COMPARISONS
     st.subheader("AI Performance Analysis")
     left,right = st.columns(2)
-    level = left.selectbox("Compare", LEVELS, key=prefix+":comparison")
+    level = left.selectbox("Compare", COMPARISONS if organic else LEVELS, key=prefix+":comparison")
     objective = right.selectbox("Evaluation objective", list(OBJECTIVES), key=prefix+":objective")
     st.caption("Uses aggregate evidence from the selected dates and filters. Groq receives aliases and metrics only. Recommendations are advisory.")
     evidence_key = (base, report["version"], level, objective)
     cache = st.session_state.setdefault("meta-analysis-cache", {})
     label = "Regenerate AI Analysis" if evidence_key in cache else "Generate AI Analysis"
-    if st.button(label, type="primary",key=prefix+":generate", disabled=not report["levels"]["Total"][0]["current"]["rows"]):
+    if st.button(label, type="primary",key=prefix+":generate", disabled=not (report["rows"] if organic else report["levels"]["Total"][0]["current"]["rows"])):
         try:
             with st.spinner("Analyzing selected performance…"):
-                result = call(base+"/meta-ads/performance/analysis", "POST", payload=filters, timeout=90,
+                result = call(base+("/content" if organic else "/meta-ads")+"/performance/analysis", "POST", payload=filters, timeout=90,
                               params={"level":level,"objective":objective,"version":report["version"]})
             if result["version"] == report["version"]:
                 cache[evidence_key] = result
@@ -285,11 +295,18 @@ def show(base, mode, placement=None):
     if not status.get("accounts"):
         st.info("Meta paid reporting is not connected or has no successful import yet. Open Connections & Sync.")
         return
+    st.subheader("Reporting filters")
     window = dates(base, prefix)
     if not window:
         st.info("Choose both reporting dates.")
         return
+    selected = window.copy()
+    if window["start"] and st.radio("Performance basis",["Selected period","Lifetime delivery"], horizontal=True,key=prefix+":basis")=="Lifetime delivery":
+        window["start"]=None
+        if st.radio("Lifetime observation",["Through selected end date","Latest available"],horizontal=True,key=prefix+":cutoff")=="Latest available":
+            window["end"]=str(datetime.now(ZoneInfo("America/Toronto")).date()-timedelta(days=1))
     filters, report = filters_for(base, prefix, placement, window)
+    slot = reporting.control(prefix)
     account = next(a for a in status["accounts"] if a["account_id"]==report["scope"]["account_id"])
     sample = report["levels"]["Total"][0]["current"]
     if not sample["complete"]:
@@ -306,5 +323,35 @@ def show(base, mode, placement=None):
         st.caption("Meta returned more inline link clicks than all clicks on some ad-days. Both figures are preserved. See Data availability for details.")
     st.subheader("Detailed performance")
     details(report, prefix)
+    from frontend.enquiries import paid_tools
+    linked = report.get("linked",[])
+    reporting.boosts(linked)
+    chart(report,prefix)
+    links = paid_tools(base,report,prefix)
     analysis(base, report, filters, prefix)
     availability(report, status, account, prefix)
+    scope = dict(report["scope"], selected_dates=selected,source="Meta Ads, Shopify, GA4",version=report["version"])
+    levels = {k:list(export_rows(report,k)) for k in (*LEVELS,"Daily")}
+    totals = levels["Platforms"][-1]
+    sheets = {"Performance summary":[totals], **levels, "Daily placements":report["daily"],
+              **{k+" settings":v for k,v in report["metadata"].items()},
+              "Previous period":[{"Metric":v,"Current":totals[k],"Previous":totals[k+"_previous"],
+                                  "Change":totals[k+"_change"],"Relative change":totals[k+"_change_pct"]} for k,v in LABELS.items()],
+              "Enquiries and links":links+[{"Day":r["item"],"Verified paid enquiries":r["enquiries"]} for r in levels["Daily"]],
+              "Shopify attribution":[{k:r[k] for k in ("item","orders","sales","orders_previous","sales_previous","current_partial","attribution")} for r in levels["Platforms"]],
+              "Boost comparison":linked,"Reconciliation":report["issues"]+report["flagged"],
+              "Availability and definitions":[{"Key":k,"Metric":v,"Reported rows":sample["reported"].get(k),
+                  "Definition":definition(k)} for k,v in LABELS.items()]}
+    reporting.download(slot,(placement or "meta")+"-ads",scope,sheets,reporting.cached(base,report["version"]))
+
+def definition(key):
+    from backend.meta_performance import RATES,ACTIONS
+    if key in RATES:
+        return " / ".join(RATES[key])+(" × 1000" if key=="cpm" else "")
+    return {"reach":"Unique reach only for a single observation","frequency":"Single observation only",
+            "orders":"Shopify eligible attributed orders","sales":"Shopify attributed revenue CAD",
+            "visits":"GA4 paid sessions","enquiries":"Verified paid conversations by Toronto enquiry date",
+            "qualified_leads":"Qualification unavailable","newsletter":"No verified signup feed",
+            "new_customers":"No verified first-order feed","gross_margin":"Before ad and fulfillment costs",
+            "website_purchases":"Meta website pixel purchases by impression date",
+            "website_purchase_value":"Meta website pixel value CAD"}.get(key,"Meta · "+ACTIONS.get(key,key))

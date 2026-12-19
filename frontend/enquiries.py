@@ -45,7 +45,7 @@ def tools(base, items, selected, platform, start, end, can_edit, commerce):
             if not st.checkbox("Open enquiry log", key=f"open-enquiries:{base}"):
                 return
             entries = call(route + "/enquiries", params={"start": str(start), "end": str(end)})
-            entries = {r["id"]: r for r in entries if platform == "All Organic" or r["platform"] == platform.lower()}
+            entries = {r["id"]: r for r in entries if not r.get("traffic_source") and (platform == "All Organic" or r["platform"] == platform.lower())}
             organic = [r for r in entries.values() if not r["is_test"] and r["evidence"] in VERIFIED
                        and (selected is None or r["item_id"] == selected)]
             if organic:
@@ -114,3 +114,46 @@ def edit(route, entries, posts, links, platform, start, end):
                  "PUT" if selected else "POST", payload=payload)
             st.session_state["flash"] = "Enquiry saved for " + str(day) + "."
             st.rerun()
+
+def paid_tools(base, report, prefix):
+    from backend.organic_links import paid_link
+    st.subheader("Customer enquiries and tracked links")
+    st.caption("Use anonymous conversation references. Verified contacts are separate from Shopify orders.")
+    ads = {a["id"]:a for a in report["metadata"]["Ads and creative"]}
+    links = st.session_state.setdefault("paid-links:"+base,{})
+    networks = ["facebook","instagram"]
+    placement = report["scope"]["platform"]
+    if placement in networks:
+        networks = [placement]
+    elif placement != "All Meta placements":
+        st.info("Conversation tracking supports Facebook and Instagram.")
+        return []
+    with st.expander("Product links and manual enquiries"):
+        network = st.selectbox("Conversation platform",networks,key=prefix+":network")
+        ad = st.selectbox("Originating ad",[None,*ads],format_func=lambda k:(ads[k].get("name") or k)+" · "+k if k else "Unknown",
+                          key=prefix+":origin")
+        destination = st.text_input("Okoo product URL",key=prefix+":product")
+        if ad and destination:
+            try:
+                campaign = ads[ad].get("campaign_id")
+                link = paid_link(destination,network,campaign,ad)
+                links[link] = {"Platform":network,"Campaign":campaign,"Ad":ad,"Session link":link}
+                st.code(link,language=None)
+            except ValueError as exc:
+                st.warning(str(exc))
+        st.caption("Generated links remain in this session. Only organization admins can record enquiries.")
+        with st.form(prefix+":log"):
+            day = st.date_input("Enquiry date",date.fromisoformat(report["scope"]["end"]))
+            source = st.selectbox("Verified source",["Unknown","Direct","Paid","Organic"])
+            category = st.selectbox("Contact method",["Comment","Private message","Manual"])
+            ref = st.text_input("Anonymous conversation reference")
+            model = st.text_input("Product model")
+            verified = st.checkbox("Verified genuine product enquiry")
+            if st.form_submit_button("Record enquiry"):
+                try:
+                    call(base+"/content/marketing-contact","POST",payload=dict(platform=network,traffic_source=source,
+                         category=category,conversation=ref,enquiry_date=str(day),model=model,genuine=verified,ad=ad))
+                    st.rerun()
+                except APIError as exc:
+                    st.warning(str(exc))
+    return [r for r in links.values() if r["Ad"] in ads and r["Platform"] in networks]

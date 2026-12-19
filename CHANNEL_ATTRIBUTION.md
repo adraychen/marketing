@@ -1,5 +1,16 @@
 # Channel classification and attribution
 
+## Overview sales by marketing channel
+
+[Overview 3](OVERVIEW.md) adds a separate order-level attribution path. The scheduled worker first commits Shopify orders keyed by organization, shop and order ID. It then fetches optional evidence. A journey or ShopifyQL failure leaves orders available and the attribution step records its own status.
+
+- `backend/order_attribution.py` queries ShopifyQL sales with `WITH LAST_NON_DIRECT_CLICK_ATTRIBUTION`, grouping by order ID, marketing channel, referring channel, traffic type and five UTM fields. It splits large date ranges at the 1,000-row limit. A single saturated day requires review.
+- For eligible retained orders the worker also requests ready first and last visits in batches of 25. It stores source, source type, visit time and UTM parameters in the restricted `marketing_order_attribution` table alongside the report evidence. No new browser tracking is installed. Respect Shopify permissions and consent limitations.
+- Prefer Shopify report evidence. Use the referring platform and traffic type to distinguish Instagram from Facebook. Fall back to last-visit evidence and stored UTMs when report evidence is absent. A social referral alone has unspecified traffic. Direct requires affirmative evidence. Missing sources stay unattributed.
+- A unique organization/shop/order key and left join preserve one eligible order even when evidence is absent. The report supplies labels. Store revenue comes from the canonical order amount. Repeated syncs preserve existing evidence when a source returns no replacement. Check sync status separately from identified-source coverage.
+
+## Detailed campaign and organic reporting
+
 The reporting classifier uses version `2026-12-15.1`. It retains original UTMs and the
 legacy Shopify label for audit. The storewide UTM counters indicate tag presence.
 Organic performance requires an exact, unique match to a published item, including
@@ -23,9 +34,9 @@ also found in imported Meta ad destinations. A Meta campaign requires its own
 unique source, paid medium and campaign match. A Shop referral alone cannot identify
 an Instagram sale. Never add provider-attributed purchases to canonical Shopify orders.
 
-## Audit findings
+## Earlier audit findings for detailed reports
 
-- Shopify channel attribution uses eligible orders and last recorded visit UTMs. The separate Overview session import contains daily counts without channel or referrer dimensions. Unready/missing journeys cannot establish a channel. Canonical eligibility, refund policy, currency and order-creation dates remain unchanged.
+- Detailed UTM comparisons use eligible orders and last recorded visit UTMs. The separate Overview session import contains daily counts without channel or referrer dimensions. Unready/missing journeys cannot establish a channel. Canonical eligibility, refund policy, currency and order-creation dates remain unchanged.
 - The legacy Shopify classifier grouped Google organic with Shopify Blog, combined Facebook/Instagram paid, and treated Facebook organic_social tags alone as owned organic traffic. The reporting projection corrects these labels while retaining the legacy label and original UTMs for audit.
 - Storewide GA4 previously retained session source/medium/campaign but not manual content/term tags. It already included Instagram referral sessions; the missing distinction was classification, not proof of Instagram content publication.
 - Google Ads reports its own campaign inventory and conversions. Its campaign type remains authoritative: a `google / cpc` website label is not evidence that every Google Ads campaign is Search.
@@ -69,18 +80,19 @@ The Shopify/GA4 comparison uses identical requested date ranges and shows time z
 
 ## Deployment and remaining setup
 
-Apply both new migrations before running sync:
+Apply these migrations in order before enabling the corresponding reports.
 
 1. `supabase/migrations/20261117000100_meta_platform_delivery.sql`
 2. `supabase/migrations/20261117000200_channel_attribution.sql`
+3. `supabase/migrations/20261217000100_order_attribution.sql`
 
-Then deploy backend/frontend and run the existing content and Meta sync jobs for the desired lookback. The new GA4 channel job uses the existing CONTENT_GA4_PROPERTY_ID, CONTENT_GA4_TIMEZONE and Google read credentials. It is independent of AI/campaign-evaluation flags. The new Meta breakdown uses existing ads_read/ad-account authorization. A denied breakdown is reported, not solved by silently broadening permissions. No Shopify API fields, scopes, tracking installations, ad settings or budgets were changed.
+Then deploy backend/frontend and run the existing content and Meta sync jobs for the desired lookback. The new GA4 channel job uses the existing CONTENT_GA4_PROPERTY_ID, CONTENT_GA4_TIMEZONE and Google read credentials. It is independent of AI/campaign-evaluation flags. The new Meta breakdown uses existing ads_read/ad-account authorization. A denied breakdown is reported, not solved by silently broadening permissions. Overview 3 additionally uses Shopify order and report access as described above.
 
 Instagram Organic uses the authorized professional-account catalog and Graph media insights. Only separately verified account distribution is eligible. Assign unique UTMs to future owned links before publication. Do not retroactively infer existing referrals as owned content.
 
 Live November Shopify/GA4 comparisons and platform availability are not verified locally without deployed credentials and migrations. Local tests use provider fixtures; live API/DB checks must be recorded separately. The new schema has not been applied to production by this task.
 
-Validation: full existing/new suite at the main implementation checkpoint: 144 passed, 6 skipped. After adding repeat-sync/export regressions and final coverage changes: focused suite 59 passed, 2 skipped. Python compilation and `git diff --check` passed. Tests include referral classification without owned posts, paid-platform separation, ambiguous/reused UTMs, publication-date protection, canonical/GA4 separation, exact Meta purchase categories, nonadditive reach, duplicate platform rejection, repeat-sync replacement, failed-fetch preservation and Markdown/CSV provenance. Database migrations and live provider totals were not exercised; local database and provider credentials are absent. One existing Starlette/httpx deprecation warning remains.
+Historical validation before Overview 3: full existing/new suite at the main implementation checkpoint: 144 passed, 6 skipped. After adding repeat-sync/export regressions and final coverage changes: focused suite 59 passed, 2 skipped. Python compilation and `git diff --check` passed. Tests include referral classification without owned posts, paid-platform separation, ambiguous/reused UTMs, publication-date protection, canonical/GA4 separation, exact Meta purchase categories, nonadditive reach, duplicate platform rejection, repeat-sync replacement, failed-fetch preservation and Markdown/CSV provenance. Database migrations and live provider totals were not exercised; local database and provider credentials are absent. One existing Starlette/httpx deprecation warning remains.
 
 ## References
 

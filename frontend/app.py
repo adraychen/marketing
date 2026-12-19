@@ -113,7 +113,10 @@ def app():
         show_marketing_overview(base, mode)
         return
     if nav == "Organic Marketing":
-        from frontend.organic_dashboard import show
+        if mode=="live" and not health.get("full_reporting"):
+            st.info("Organic reporting is updating. Retry after the API release finishes.")
+            return
+        from frontend.organic_report import show
         show(base, org_id=org_id, can_edit=mode == "live" and org.get("role") == "admin")
         return
     if nav == "Paid Advertising":
@@ -136,7 +139,7 @@ def app():
         if platform == "All Paid":
             show_marketing_overview(base, mode, paid_only=True)
             return
-        if platform in ("Meta Ads", "Facebook Ads", "Instagram Ads") and mode == "live" and health.get("meta_reporting") != "unified-1":
+        if platform in ("Meta Ads", "Facebook Ads", "Instagram Ads") and mode == "live" and (health.get("meta_reporting") != "unified-1" or not health.get("full_reporting")):
             st.info("Meta reporting is updating. Retry after the API release finishes.")
             return
         if platform in ("Facebook Ads", "Instagram Ads"):

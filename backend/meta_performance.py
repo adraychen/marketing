@@ -16,8 +16,8 @@ from backend.organic_scope import REPORT_ZONE, measurement
 from backend.repositories import database
 
 TYPES = ("Conventional ads", "Boosted posts", "Unclassified ads")
-LEVELS = ("Platforms", "Campaigns", "Ad sets", "Ads and creative", "Ad types")
-KEYS = dict(zip(LEVELS, ("publisher_platform", "campaign_id", "adset_id", "ad_id", "kind")))
+LEVELS = ("Platforms", "Campaigns", "Ad sets", "Ads and creative", "Ad types", "Creative formats")
+KEYS = dict(zip(LEVELS, ("publisher_platform", "campaign_id", "adset_id", "ad_id", "kind", "creative_format")))
 ACTIONS = {
     "landing": "landing_page_view", "reactions": "post_reaction", "comments": "comment",
     "shares": "post", "saves": "onsite_conversion.post_save", "engagement": "post_engagement",
@@ -34,7 +34,7 @@ RATES = {
     "shop_roas": ("sales", "spend"), "engagement_rate": ("engagement", "impressions"),
     "cpe": ("spend", "engagement"), "cpl": ("spend", "leads"),
 }
-EXTERNAL = ("orders", "sales", "visits", "new_customers", "newsletter", "gross_margin")
+EXTERNAL = ("enquiries", "qualified_leads", "orders", "sales", "visits", "new_customers", "newsletter", "gross_margin")
 METRICS = (*BASE, "reach", "frequency", *ACTIONS, *EXTERNAL, *RATES)
 
 
@@ -42,6 +42,8 @@ class Filters(BaseModel):
     start: date | None = None
     end: date
     platform: str = Field(default="", max_length=80)
+    adsets: list[str] = Field(default_factory=list, max_length=1000)
+    ads: list[str] = Field(default_factory=list, max_length=1000)
     campaigns: list[str] = Field(default_factory=list, max_length=1000)
     kind: Literal["", "Conventional ads", "Boosted posts", "Unclassified ads"] = ""
 
@@ -63,7 +65,11 @@ def creative_info(ad, published):
         kind, reason = TYPES[0], "Ad-built story or dynamic creative assets"
     else:
         kind, reason = TYPES[2], "Insufficient promotion evidence"
-    return dict(kind=kind, basis=reason, content_id=original, story_ids=ids)
+    format_name = ("Carousel" if (spec.get("link_data") or {}).get("child_attachments") else
+                   "Dynamic" if assets else "Video" if spec.get("video_data") or creative.get("video_id") else
+                   "Image" if spec.get("photo_data") or creative.get("image_hash") else
+                   "Link" if spec.get("link_data") else "Unknown")
+    return dict(kind=kind, creative_format=format_name, basis=reason, content_id=original, story_ids=ids)
 
 
 def normalize(row, info):
@@ -119,6 +125,9 @@ def aggregate(rows, complete, outcomes=(), external_ok=None):
 def tag_index(ads):
     index = defaultdict(set)
     for ad in ads:
+        if ad.get("campaign_id"):
+            index[ad["campaign_id"], ad["id"]].add(ad["id"])
+            index[ad["campaign_id"], ""].add(ad["id"])
         tags = parse_qs((ad.get("creative") or {}).get("url_tags") or "")
         for campaign in tags.get("utm_campaign", []):
             index[campaign, ""].add(ad["id"])
@@ -135,7 +144,7 @@ def identify(tags, ads, index):
         ids = {tags["term"]}
     matches = [ads[i] for i in ids]
     result = {}
-    for field, name in (("id", "ad_id"), ("adset_id", "adset_id"), ("campaign_id", "campaign_id"), ("kind", "kind")):
+    for field, name in (("id", "ad_id"), ("adset_id", "adset_id"), ("campaign_id", "campaign_id"), ("kind", "kind"), ("creative_format", "creative_format")):
         options = {m.get(field) for m in matches}
         if len(options) == 1:
             result[name] = options.pop()
@@ -194,6 +203,16 @@ def fetch_sources(org, first, end):
                 for r in cur.fetchall():
                     if measurement(r["sessions"]):
                         events.append(dict(day=str(r["day"]), tags={"campaign":r["campaign"]}, visits=float(r["sessions"])))
+        cur.execute("select to_regclass('public.marketing_organic_enquiries') as present")
+        if not cur.fetchone()["present"]:
+            return published, coverage, events
+        cur.execute("""select enquiry_date,platform,to_jsonb(e)->>'paid_ad_id' as ad,
+                       to_jsonb(e)->>'paid_campaign_id' as campaign from marketing_organic_enquiries e
+                       where organization_id=%s and enquiry_date between %s and %s and not is_test
+                       and to_jsonb(e)->>'traffic_source'='Paid' order by enquiry_date,platform,ad""",(org,first,end))
+        for r in cur.fetchall():
+            events.append(dict(day=str(r["enquiry_date"]),publisher_platform=r["platform"],enquiries=1,
+                               tags={"campaign":r["campaign"],"content":r["ad"]}))
         return published, coverage, events
 
 
@@ -215,7 +234,9 @@ def margin(order, variants):
 
 def matches(row, filters):
     return (not filters.campaigns or row.get("campaign_id") in filters.campaigns) and (
-        not filters.kind or row.get("kind") == filters.kind)
+        not filters.kind or row.get("kind") == filters.kind) and (
+        not filters.ads or row.get("ad_id") in filters.ads) and (
+        not filters.adsets or row.get("adset_id") in filters.adsets)
 
 
 def group(rows, key):
@@ -241,6 +262,7 @@ def period(data, sources, filters, start, end):
         c = coverage.get(source)
         scoped[key] = bool(c and c["start_day"] <= start <= end <= c["end_day"] and
                            all(matches(e, filters) or (not filters.campaigns or e.get("campaign_id"))
+                               and (not filters.ads or e.get("ad_id")) and (not filters.adsets or e.get("adset_id"))
                                and (not filters.kind or e.get("kind")) for e in in_period if key in e))
 
     def select(field):
@@ -316,11 +338,14 @@ def build(data, sources, filters, start):
                 raise ValueError("Duplicate delivery grain in saved Meta data.")
             seen.add(key)
             ad = ads.get(row["ad_id"], {})
-            info = dict(kind=ad.get("kind", TYPES[2]),
+            info = dict(creative_format=ad.get("creative_format","Unknown"), kind=ad.get("kind", TYPES[2]),
                         objective=campaigns.get(row["campaign_id"], {}).get("objective") or "Unknown")
             prepared[field].append(normalize(row, info))
     current, parts, rows = period(prepared, (events, coverage), filters, start, end)
-    previous, _, _ = period(prepared, (events, coverage), filters, before, until)
+    if filters.start is None:
+        previous = {level:{} for level in current}
+    else:
+        previous, _, _ = period(prepared, (events, coverage), filters, before, until)
     lookup = {"Campaigns": campaigns, "Ad sets": sets, "Ads and creative": ads}
     levels = {}
     empty = aggregate([], False)
@@ -348,7 +373,7 @@ def build(data, sources, filters, start):
                                 content_id=item.get("content_id"), basis=item.get("basis")))
         levels[level] = records
     active = {r["campaign_id"] for r in rows}
-    if not filters.platform:
+    if not filters.platform and not filters.ads and not filters.adsets:
         active.update(c["id"] for c in campaigns.values() if (not filters.campaigns or c["id"] in filters.campaigns)
                       and not filters.kind and str(c.get("start_time") or "")[:10] <= str(end)
                       and (not c.get("stop_time") or c["stop_time"][:10] >= str(start)))
@@ -368,7 +393,9 @@ def build(data, sources, filters, start):
                and r["inline_link_clicks"] > r["clicks"]]
     from backend.meta_platforms import reconcile
     issues = reconcile(rows, parts) if not filters.platform else []
-    scope = dict(start=str(start), end=str(end), previous_start=str(before), previous_end=str(until),
+    scope = dict(start=str(start), end=str(end), previous_start=str(before) if filters.start else None, previous_end=str(until) if filters.start else None,
+                 ad_filter=sorted(filters.ads), adset_filter=sorted(filters.adsets),
+                 reporting_basis="Delivery dates" if filters.start else "Lifetime delivery through "+str(end),
                  timezone="America/Toronto", currency=account["data"]["currency"], account_id=account["account_id"],
                  platform=filters.platform or "All Meta placements", campaign_filter=sorted(filters.campaigns),
                  ad_type=filters.kind or "All paid ads", synced_at=str(account["synced_at"]))
@@ -392,7 +419,7 @@ def report(org, filters):
             start = cur.fetchone()["first"] or filters.end
     if start < date(2000, 1, 1) or start > filters.end:
         raise ValueError("Select dates within the available reporting history.")
-    first = previous_period(start, filters.end)[0]
+    first = previous_period(start, filters.end)[0] if filters.start else start
     data = meta_ads.report(org, first, filters.end)
     if not data["account"]:
         raise ValueError("No stored Meta import.")
@@ -400,4 +427,13 @@ def report(org, filters):
         raise ValueError("Account-day totals cannot be safely rebucketed to Toronto dates.")
     if data["account"]["data"].get("currency") != "CAD":
         raise ValueError("This report requires a CAD ad account.")
-    return build(data, fetch_sources(org, first, filters.end), filters, start)
+    from backend.reporting import linked_posts
+    result = build(data, fetch_sources(org, first, filters.end), filters, start)
+    from psycopg2 import Error
+    try:
+        result["linked"] = linked_posts(org,result)
+    except Error:
+        result["linked"] = []
+        result["link_error"] = "Original post measurements unavailable"
+    result["version"] = sha256(json.dumps(result,sort_keys=True,default=str).encode()).hexdigest()
+    return result

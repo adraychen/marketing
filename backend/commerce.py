@@ -244,7 +244,7 @@ def ad_destinations(cur, org):
     return ad_links
 
 
-def summary(org, start, end, *, overview=False, cursor=None, daily_start=None):
+def summary(org, start, end, *, overview=False, cursor=None, daily_start=None, organic_daily=False):
     result = {"policy": POLICY, "attribution_model": ATTRIBUTION, "orders": [], "ga4": [], "coverage": [], "latest_runs": []}
     with (nullcontext(cursor) if cursor is not None else database()) as cur:
         cur.execute("select id,source,external_id,data,published_at from marketing_content_items where organization_id=%s and source in ('facebook','instagram','shopify')", (org,))
@@ -257,6 +257,14 @@ def summary(org, start, end, *, overview=False, cursor=None, daily_start=None):
         owned = owned_tags(items, ad_destinations(cur, org), states=result["tracking"])
         result["registered_links"] = [r for r in links if tuple(r["tags"]) in owned]
         result["enquiries"] = enquiry_totals(cur, org, start, end)
+        if organic_daily and result["enquiries"]:
+            from backend.organic_followup import VERIFIED
+            cur.execute("""select enquiry_date as day,platform as source,i.external_id,count(*) as count
+                           from marketing_organic_enquiries e left join marketing_content_items i
+                           on (e.organization_id,e.item_id)=(i.organization_id,i.id)
+                           where e.organization_id=%s and enquiry_date between %s and %s and not is_test
+                           and evidence=any(%s) group by 1,2,3 order by 1,2,3""",(org,start,end,list(VERIFIED)))
+            result["enquiries"]=cur.fetchall()
         cur.execute("select * from marketing_commerce_coverage where organization_id=%s order by source,account", (org,))
         result["coverage"] = cur.fetchall()
         cur.execute("""select distinct on (source) source,status,records,message,finished_at
@@ -290,14 +298,15 @@ def summary(org, start, end, *, overview=False, cursor=None, daily_start=None):
                     row["last_eligible_order"] = days[-1]["day"] if days else None
                     result.setdefault("sales_daily", []).extend(
                         dict(r, shop=row["account"]) for r in days if (daily_start or start) <= r["day"] <= end)
-                cur.execute("""select channel as stored_channel,utm,currency,min(created_at) as first_order_at,count(*) as purchases,sum(amount) as revenue,
+                cur.execute("""select case when %s then (created_at at time zone %s)::date end as order_day,
+                               channel as stored_channel,utm,currency,min(created_at) as first_order_at,count(*) as purchases,sum(amount) as revenue,
                                count(*) filter (where attributed) as attributed_purchases,
                                sum(case when attributed then amount else 0 end) as attributed_revenue
                                from marketing_shopify_orders
                                where organization_id=%s and shop=%s and eligible
                                  and (created_at at time zone %s)::date between %s and %s
-                               group by channel,utm,currency order by channel,currency""",
-                            (org, row["account"], row["timezone"], start, end))
+                               group by 1,channel,utm,currency order by channel,currency,1""",
+                            (organic_daily,row["timezone"],org, row["account"], row["timezone"], start, end))
                 rows = cur.fetchall()
                 result["orders"].extend({**entry, **classify(entry["utm"], owned, occurred_at=entry["first_order_at"]), "shop": row["account"],
                                          "measurement_source": "Shopify canonical orders",

@@ -60,3 +60,11 @@ def product_link(destination, platform, item_id, campaign=None, *, test=False):
     content = ("okoo_test-" if test else "okoo-post-") + str(item_id) + "-" + digest
     tags = {"utm_campaign": marker + ("_" + campaign if campaign else ""), "utm_content": content}
     return urlunsplit(base._replace(query=urlencode([(k, tags.get(k, v)) for k, v in parse_qsl(base.query, keep_blank_values=True)])))
+
+def paid_link(destination, network, campaign, ad):
+    if not campaign or not ad:
+        raise ValueError("Choose an ad with a campaign.")
+    url = urlsplit(product_link(destination, network.title(), ad))
+    params = [(k,v) for k,v in parse_qsl(url.query) if k in ("variant","discount")]
+    params.extend(dict(utm_source=network.lower(),utm_medium="paid_social",utm_campaign=campaign,utm_content=ad).items())
+    return urlunsplit(url._replace(query=urlencode(params),fragment=""))

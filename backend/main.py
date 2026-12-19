@@ -41,7 +41,7 @@ async def invalid_request(_request, _exc):
 @app.get("/health")
 def health():
     return {"mode": MODE, "organic_policy": POLICY_VERSION, "overview_version": "overview-2026-12-17.1",
-            "meta_reporting": "unified-1", "review_ai": MODE == "live" and review_ai_enabled()}
+            "meta_reporting": "unified-1", "full_reporting": 1, "review_ai": MODE == "live" and review_ai_enabled()}
 
 
 @app.post("/auth/login")
@@ -651,3 +651,34 @@ def sync_content_selected(org: str, source: str, membership=Depends(member)):
     if any(run["status"] == "skipped" for run in runs.values()):
         problems.append("Check the API service configuration against the scheduled content worker.")
     return {"status": status, "message": " ".join(problems) or None, "collectors": runs}
+
+from backend import reporting
+
+
+@app.post("/orgs/{org}/content/performance")
+def organic_performance(org: str, filters: reporting.Organic, membership=Depends(member)):
+    if MODE=="demo":
+        return reporting.project(filters,{"items":[],"sources":[]},{},{"page":[]},{},{})
+    try:
+        return reporting.organic(org,filters)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+
+
+@app.post("/orgs/{org}/content/performance/analysis")
+def organic_analysis(org: str, filters: reporting.Organic, level: str, objective: str, version: str,
+                     membership=Depends(member)):
+    if MODE!="live" or membership["role"]!="admin":
+        raise HTTPException(403,"Organization admin required.")
+    if not review_ai_enabled():
+        raise HTTPException(503,"Configure GROQ_API_KEY on the backend for optional AI analysis.")
+    report=organic_performance(org,filters,membership)
+    if report["version"]!=version:
+        raise HTTPException(409,"Source data changed. Refresh the report first.")
+    try:
+        evidence,labels=reporting.evidence(report,level,objective)
+        return {**meta_analysis.structured_review(evidence,meta_analysis.INSTRUCTIONS),"version":version,"labels":labels}
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+    except ReviewAIError:
+        raise HTTPException(503,"Analysis unavailable. Stored performance remains available.") from None

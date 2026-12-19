@@ -5,7 +5,7 @@ from backend.review_ai import structured_review
 OBJECTIVES = {
     "Sales": ("orders", "sales", "shop_cpa", "shop_roas", "website_purchases", "website_purchase_value",
               "meta_cpa", "meta_roas", "gross_margin"),
-    "Acquisition": ("new_customers", "leads", "cpl", "newsletter", "registrations"),
+    "Acquisition": ("new_customers", "enquiries", "leads", "cpl", "newsletter", "registrations"),
     "Traffic": ("inline_link_clicks", "link_ctr", "link_cpc", "landing", "visits"),
     "Awareness": ("reach", "impressions", "cpm", "frequency"),
     "Engagement": ("reactions", "comments", "shares", "saves", "engagement", "profile", "engagement_rate", "cpe"),
@@ -23,7 +23,8 @@ metrics. Explain comparability limits and missing metrics. Never call small samp
 Use low confidence for sparse conversions. Registrations are not newsletter signups or new customers.
 GA4 sessions cannot prove placement. Distinguish leads, new customers and subscriptions. A current
 variant margin estimate takes precedence over the general benchmark and is not verified profit.
-No causal claims. Give concrete advisory tests, not automatic changes. Limit to 450 words."""
+Original post lifetime views and paid delivery have different periods and units. Never add them or
+treat repeated original observations as distinct. Organic production costs are unknown. No causal claims. Give concrete advisory tests, not automatic changes. Limit to 450 words."""
 
 
 def evidence(report, level, objective):
@@ -56,7 +57,7 @@ def evidence(report, level, objective):
         label = row["label"] if level in ("Platforms","Ad types") else f"Item {i}"
         labels[label] = row["label"]
         comparisons.append(item(row, label))
-    data = {"scope": {k:v for k,v in scope.items() if k not in ("account_id","campaign_filter")},
+    data = {"scope": {k:v for k,v in scope.items() if k not in ("account_id","campaign_filter","ad_filter","adset_filter")},
             "campaigns_selected": len(scope["campaign_filter"]) or "All", "comparison":level,
             "objective":objective, "priorities":OBJECTIVES[objective], "sections":SECTIONS,
             "total":item(report["levels"]["Total"][0], "Total"), "items":comparisons,
@@ -64,6 +65,7 @@ def evidence(report, level, objective):
             "benchmarks_CAD":{"general_margin_per_watch":[60,100], "target_ad_cost_per_sale":[30,40]},
             "source_windows":report["external"], "delivery_disagreements":len(report["issues"]),
             "link_click_exceptions":len(report["flagged"])}
+    data["linked_posts"] = [{k:v for k,v in r.items() if not k.endswith("ID")} for r in report.get("linked",[])[:30]]
     return data, labels
 
 

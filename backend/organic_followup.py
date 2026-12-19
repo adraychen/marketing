@@ -56,6 +56,17 @@ class Enquiry(BaseModel):
         return self
 
 
+class MarketingContact(BaseModel):
+    platform: Literal["facebook","instagram"]
+    traffic_source: Literal["Paid","Organic","Direct","Unknown"]
+    category: Literal["Comment","Private message","Manual"]
+    conversation: str = Field(pattern=r"^[a-zA-Z0-9_.-]{1,100}$")
+    enquiry_date: date
+    model: str = Field(min_length=1,max_length=150)
+    genuine: Literal[True]
+    ad: str | None = None
+
+
 def link_tags(url):
     parsed = parse_qs(urlsplit(url).query, keep_blank_values=True)
     return tuple(parsed["utm_" + k][0] for k in FIELDS)
@@ -121,10 +132,16 @@ def enquiry_totals(cur, org, start, end):
     return verified_counts(logged(cur, org, start, end)) if cur.fetchone()["present"] else []
 
 
-def record(org, entry, identifier=None):
+def record(org, entry, identifier=None, contact=None):
     values = entry.model_dump(mode="json", exclude={"genuine"})
     values["conversation"] = entry.conversation.casefold()
     with database() as cur:
+        if contact and contact.traffic_source == "Paid":
+            cur.execute("""select distinct data->>'campaign_id' as campaign from marketing_meta_ads_resources
+                           where organization_id=%s and kind='ads' and resource_id=%s""",(org,contact.ad))
+            matches = cur.fetchall()
+            if len(matches)!=1 or not matches[0]["campaign"]:
+                raise HTTPException(422,"Choose a saved ad with a known campaign.")
         if entry.item_id:
             cur.execute("""select published_at from marketing_content_items
                            where organization_id=%s and id=%s and source=%s""",
@@ -150,7 +167,7 @@ def record(org, entry, identifier=None):
                 enquiry_date=%(enquiry_date)s,item_id=%(item_id)s,model=%(model)s,category=%(category)s,
                 discount_code=%(discount_code)s,content_tag=%(content_tag)s,status=%(status)s,
                 order_reference=%(order_reference)s,evidence=%(evidence)s,is_test=%(is_test)s,updated_at=now()
-                where organization_id=%(org)s and id=%(id)s returning id""", params)
+                where organization_id=%(org)s and id=%(id)s and to_jsonb(marketing_organic_enquiries)->>'traffic_source' is null returning id""", params)
         else:
             cur.execute("""insert into marketing_organic_enquiries (organization_id,platform,conversation,enquiry_date,
                 item_id,model,category,discount_code,content_tag,status,order_reference,evidence,is_test)
@@ -160,12 +177,28 @@ def record(org, entry, identifier=None):
         row = cur.fetchone()
         if not row:
             raise HTTPException(404, "Enquiry not found.")
+        if contact:
+            paid = contact.traffic_source == "Paid"
+            cur.execute("""update marketing_organic_enquiries set traffic_source=%s,paid_campaign_id=%s,paid_ad_id=%s
+                           where organization_id=%s and id=%s""",
+                        (contact.traffic_source,matches[0]["campaign"] if paid else None,contact.ad if paid else None,org,row["id"]))
         return row
 
 
 def register_routes(app, editor):
     prefix = "/orgs/{org}/content"
     admin = [Depends(editor)]
+
+    @app.post(prefix + "/marketing-contact", dependencies=admin)
+    def marketing_contact(org: str, contact: MarketingContact):
+        evidence = {"Paid":EVIDENCE[3],"Organic":EVIDENCE[1]}.get(contact.traffic_source,EVIDENCE[0])
+        try:
+            entry = Enquiry(**contact.model_dump(exclude={"traffic_source","ad"}),status="New",evidence=evidence)
+            return record(org,entry,contact=contact)
+        except ValueError:
+            raise HTTPException(422,"Check the date and product details.") from None
+        except UniqueViolation:
+            raise HTTPException(409,"This conversation is already recorded.") from None
 
     @app.post(prefix + "/product-links", dependencies=admin)
     def create_link(org: str, draft: ProductLink):

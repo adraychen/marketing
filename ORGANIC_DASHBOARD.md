@@ -1,5 +1,15 @@
 # Organic Marketing
 
+## Overview and Organic Marketing
+
+The [Overview 3 table](OVERVIEW.md) uses one publication cohort and keeps the latest valid lifetime value of each metric independently through the end date. Missing later fields can leave an earlier verified value in place. Never sum repeated snapshots. Display partial counts with post coverage, unavailable metrics as N/A and explicit zeros as zero.
+
+Facebook combined views can include boosted delivery. Show verified organic and paid splits separately without adding them to combined views. Reactions by type, shares and post clicks remain usable when comments or splits are missing. Link clicks require explicit link-click evidence. Only a complete interaction total or all required components from one observation support a total. Engagement uses matching interaction and view timestamps per post and a positive aggregate denominator. Never sum unique reach across posts.
+
+The Organic Marketing detail page keeps verified organic scope. Its Facebook views require an explicit non-ad breakdown. Combined Overview figures do not qualify for organic-only exports or rankings.
+
+## Organic-only scope
+
 The dashboard, summaries, content comparisons and exports share the scope checks in
 `backend/organic_scope.py`. Apply the policy to each metric before computing rates,
 trends or rankings. The raw API observations remain available for diagnostics.
@@ -32,11 +42,10 @@ reach from total reach. An absent or contradictory split keeps the result unavai
 Use Toronto calendar days for publication, enquiry and cutoff dates. Store absolute
 times in UTC. **Through selected end date** remains the default. It selects each
 metric's last eligible lifetime observation through the end of that Toronto day.
-**Latest available** includes subsequent observations. Filenames end in
-`-through-YYYY-MM-DD.csv` or `-latest.csv`. An older value retained after a failed
+**Latest available** includes subsequent observations. The full report records the cutoff in Report scope. An older value retained after a failed
 refresh carries its original timestamp and a warning. Social rates require the
 same observation. An explicit decrease, including a revision to zero, takes priority.
-**Selected Period Performance** keeps unsupported daily post measures blank.
+**Selected Period Performance** is the default on the unified page. It shows N/A for unsupported daily post measures.
 
 Platform rows separate **Organic 3-second video views** for Facebook Page dates
 from **Organic media views**, **Organic impressions** and **Organic reach**.
@@ -119,12 +128,12 @@ the requested dates. Never extend coverage via a manual database edit.
 
 ## Preserved tools and implementation
 
-`frontend/organic_dashboard.py` supplies the new composition and Plotly comparison
-charts. `frontend/organic_data.py` holds pure filtering/measurement adapters.
-`frontend/app.py` routes only the organic branch to the new page.
-
-The existing `frontend.views.table` provides sorting, horizontal scrolling and UTF-8
-CSV downloads; Streamlit metric cards and radio controls retain the Paid presentation.
+[Unified reporting](UNIFIED_REPORTING.md) covers the current Organic Marketing page.
+`frontend/organic_report.py` renders the unified report. `backend/reporting.py`
+uses the existing measurement adapters for report and AI evidence.
+`frontend/organic_dashboard.py` retains the separate content review.
+The main report uses one Excel or CSV ZIP download. The older tools retain
+their standalone CSV controls outside this page.
 `backend.metrics.previous_period`, `frontend.meta_daily_charts.COLORS`,
 `frontend.facebook_analytics.page_rows` and content-detail renderers are reused.
 

@@ -1,5 +1,7 @@
 # Okoo Marketing Dashboard · Stage 1
 
+**Maintaining Overview?** Start with the [Overview 3 handoff](OVERVIEW.md) for the production baseline, source files, migration and verification checklist.
+
 Organic Content Performance defaults to **Published during selected dates** (UTC). Choose **All publication dates** to include older content. The filter applies to the content selector, table and CSV; platform activity above remains period-based. Lifetime observations are never substituted for selected-period activity.
 
 Instagram posts/carousels/Reels use the existing organization-scoped content catalog and lifetime snapshot storage. Before enabling the importer, apply `supabase/migrations/20261210000100_instagram_content.sql`, which extends the source constraint without changing existing rows or RLS. Deploy the API, frontend and content worker together. Set `CONTENT_META_PAGE_ACCESS_TOKEN` (Facebook Login token with `instagram_basic`, `instagram_manage_insights`, and the required Page access) and `CONTENT_INSTAGRAM_ACCOUNT_ID` on the API and worker. If the account ID is omitted, discovery requests the configured Facebook Page's `instagram_business_account`. An optional distinct CONTENT_INSTAGRAM_ACCESS_TOKEN is used when the Page token is absent or profile or discovery access is denied. No tokens belong on the frontend.
@@ -41,7 +43,7 @@ Open [the local dashboard](http://127.0.0.1:8501). Start at Overview and open Pa
 ChatGPT Ads reporting setup is documented in [CHATGPT_ADS_SETUP.md](CHATGPT_ADS_SETUP.md). It uses an Advertiser API key stored only on the backend and sync worker, with a dedicated reporting migration.
 
 1. Create a Supabase project. Apply [the versioned migration](supabase/migrations/20261105000100_stage_one.sql) as the database owner through the SQL Editor or your Supabase CLI workflow.
-   If the original unprefixed Stage 1 schema is already installed, run [the upgrade SQL](supabase/upgrade_existing_stage_one.sql) instead. It renames the existing tables in place and preserves data and memberships. Deploy the updated backend after running the upgrade.
+   For an existing unprefixed Stage 1 database, the legacy upgrade script is absent from this checkout. Review the installed schema and plan a data-preserving migration before applying fresh-install SQL.
 2. Create an email/password user under **Authentication → Users**. Copy their User UID. Run the following in the SQL Editor, replacing the two placeholders with the organization's name and the user's UUID. Copy the organization ID returned by the query.
 
    ```sql
@@ -145,7 +147,7 @@ The order import window bounds confirmed empty days. A wider selection still inc
 
 Shopify online store conversion divides checkout-completing sessions by sessions across all selected days since store creation. Apply `20261216000100_shopify_sessions.sql`, verify `read_reports` on the worker’s Shopify app, then enable `SHOPIFY_SESSIONS_ENABLED=true` on that worker for future imports. This optional ShopifyQL step appends missing dates under a unique shop/day key. Any conflicting prior values remain untouched and trigger review. The dashboard withholds the rate on missing days or a zero denominator.
 
-Organic content counts unique publications in Toronto. Social metrics use the latest independently verified lifetime observations through the selected end. Engagement divides total interactions by total views only across a complete cohort of same-observation pairs. Tagged GA4 visits can come from older posts. The optional boost comparison in Organic Marketing uses matching media IDs and adds no costs.
+Organic content counts unique publications in Toronto. Social metrics use the latest independently verified lifetime observations through the selected end. Engagement divides summed interactions by summed views over matching observations only. Partial cohorts show coverage. Facebook combined totals are explicitly labeled. Tagged GA4 visits can come from older posts. The optional boost comparison in Organic Marketing uses matching media IDs and adds no costs.
 
 Organic Marketing requires verified organic scope per measurement. Facebook post views use only the explicit non-ad segment. Page video views have a separate definition. Website attribution requires eligible organic evidence. See [Organic reporting](ORGANIC_DASHBOARD.md) and [channel attribution](CHANNEL_ATTRIBUTION.md) for exact rules.
 
@@ -168,15 +170,15 @@ The default suite uses mocked external services and a temporary SQLite database.
 
 ## Commerce outcomes and report controls
 
-Apply `supabase/migrations/20261111000100_commerce_metrics.sql` to the same Supabase database used by the API and content cron. All new tables use the `marketing_` prefix and tenant-scoped read policies. Deploy the backend, frontend, and cron code together.
+Apply `supabase/migrations/20261111000100_commerce_metrics.sql` to the same Supabase database used by the API and content cron. For Overview also apply `supabase/migrations/20261217000100_order_attribution.sql`. The attribution table is restricted to server access. Deploy the backend, frontend, and cron code together.
 
 On the existing Shopify app, verify installed `read_orders` access before enabling order imports. Article read access alone does not grant order access. The connector reuses `CONTENT_SHOPIFY_ACCESS_TOKEN` or the existing client credentials. It does not change permissions. Shopify may impose additional restrictions on customer journey fields. No customer names, addresses, or emails are imported.
 
-On the Render content cron, set `COMMERCE_SYNC_ENABLED=true`. Reuse its existing Shopify and Google service account configuration, numeric `CONTENT_GA4_PROPERTY_ID`, and `CONTENT_GA4_TIMEZONE` matching the GA4 property. Run `python -m backend.content_jobs`. Look for `shopify_orders: succeeded` and `ga4_store: succeeded`. Failures are recorded separately in Connections & Sync and commerce coverage. Apply the migration before enabling the flag.
+On the Render content cron, set `COMMERCE_SYNC_ENABLED=true`. Reuse its existing Shopify and Google service account configuration, numeric `CONTENT_GA4_PROPERTY_ID`, and `CONTENT_GA4_TIMEZONE` matching the GA4 property. Run `python -m backend.content_jobs`. Check `shopify_orders`, `shopify_attribution` and `ga4_store` independently. Shopify attribution uses `read_reports` for ShopifyQL and permitted order journey fields. Failures are recorded separately in Connections & Sync and commerce coverage. Apply the migration before enabling the flag.
 
-The order import refreshes at most the last 59 completed days on every run, within default Shopify order access. Orders are grouped by creation date in the store timezone. Eligible orders are non-test, non-canceled, currently PAID or PARTIALLY_REFUNDED. Fully refunded orders are excluded. Revenue uses Shopify current total shop money, including tax and shipping adjustments, and stays in the original currency. This is not a lifetime sales or payment-date accounting report. Older orders are retained but dates outside the latest verified window remain unavailable.
+The import pages through all accessible orders before the current store day. With standard access it certifies up to 59 complete days per run. With `read_all_orders` and a known shop opening date it starts coverage at opening. Adjacent or overlapping windows in the same timezone extend retained coverage. Orders are grouped by creation date in the store timezone. Eligible orders are non-test, non-canceled, currently PAID or PARTIALLY_REFUNDED. Fully refunded orders are excluded. Revenue uses Shopify current total shop money, including tax and shipping adjustments, and stays in the original currency. This is not a lifetime sales or payment-date accounting report. Older orders remain available. Empty dates outside verified coverage are unknown.
 
-Order attribution uses Shopify's last recorded visit only when its journey is ready and explicit UTM source and medium are present. It does not claim last non-direct attribution. Missing evidence remains unattributed. Google Ads conversion totals, GA4 purchases, and Shopify orders are separate measures and must not be added together. GA4 ecommerce tracking must be verified independently even when sessions import successfully.
+[Sales by Marketing Channel](CHANNEL_ATTRIBUTION.md#overview-sales-by-marketing-channel) uses Shopify last non-direct click where available, then last-visit evidence. Orders without usable evidence remain in Unattributed. Detailed organic and campaign reports retain their own UTM matching requirements. Google Ads conversion totals, GA4 purchases, and Shopify orders are separate measures and must not be added together. GA4 ecommerce tracking must be verified independently even when sessions import successfully.
 
 Overview shows stored positive subtotals with a warning when coverage is partial. Missing data alone cannot establish zero. Imports over 48 hours old are flagged. GA4 storewide rows include sessions, product views, add-to-carts, checkouts, purchases, and purchase revenue by session source, medium, and campaign. Thresholded or incomplete reports preserve the previous import.
 
@@ -242,3 +244,7 @@ Deploy both backend and frontend. No new migration is required for this page. On
 Session renewal retains credentials during temporary network, rate-limit and server failures. A Retry button lets users recover without signing in again. Definitive authentication rejection clears the session; API 401 responses attempt renewal and one replay first. Tokens remain in Streamlit session memory, so browser reloads, new sessions and frontend restarts can still require sign-in. No credentials are persisted to browser storage by this change.
 
 The Meta Paid Advertising page shows only campaigns whose latest imported effective status is ACTIVE (falling back to status when effective status is absent). Cards, campaign details, charts and page exports follow that selection. Ad chart selection resets when the available ad IDs change, avoiding stale selections from archived duplicates. Historical records remain stored.
+
+## Unified reporting update
+
+See [Unified reporting](UNIFIED_REPORTING.md) for the December 19 local implementation, migration order, test instructions and sample reconciliations. This supersedes the per-table export instructions for Meta Ads, Facebook Ads, Instagram Ads and Organic Marketing.
