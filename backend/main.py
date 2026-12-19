@@ -684,7 +684,15 @@ def organic_analysis(org: str, filters: reporting.Organic, level: str, objective
         raise HTTPException(409,"Source data changed. Refresh the report first.")
     try:
         evidence,labels=reporting.evidence(report,level,objective)
-        return {**meta_analysis.structured_review(evidence,meta_analysis.INSTRUCTIONS),"version":version,"labels":labels}
+        instructions = meta_analysis.INSTRUCTIONS + (
+            " Always call unsplit Facebook views combined (paid and organic). Never present these as organic-only,"
+            " even in headlines. Do not combine them with Instagram views. Observation spans are not full days."
+        )
+        review = meta_analysis.structured_review(evidence,instructions)
+        if any(item["platform"] == "Facebook" for item in evidence["items"]):
+            review["summary"] = ("**Facebook scope** · Combined views include any paid delivery. "
+                                 "Only an explicit non-ad breakdown verifies organic views.\n\n" + review["summary"])
+        return {**review,"version":version,"labels":labels}
     except ValueError as exc:
         raise HTTPException(422,str(exc)) from None
     except ReviewAIError:

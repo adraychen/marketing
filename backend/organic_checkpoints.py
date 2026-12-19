@@ -1,0 +1,116 @@
+"""Optional hourly checkpoint job for already discovered public posts.
+
+Daily discovery and lifetime sync continue in content_jobs. Run just before target
+ages, recording actual collection times even if the counters have not changed.
+"""
+from datetime import datetime, timedelta, timezone
+from uuid import UUID
+import re
+
+import httpx
+
+from backend.config import MODE
+from backend.content_jobs import environment
+from backend import content_repository as repo
+from backend.connectors import instagram
+from backend.connectors.content import ContentError, facebook_metrics, facebook_video_reference
+from backend.organic_observations import WINDOWS, observations
+from backend.organic_scope import REPORT_ZONE, utc
+from backend.repositories import database
+
+
+def due(published, now, previous=None):
+    stamp = utc(published)
+    if not stamp:
+        return False
+    for hours in WINDOWS:
+        target = stamp + timedelta(hours=hours)
+        lower = target - timedelta(hours=1)
+        if lower <= now < target and (not previous or previous < lower):
+            return True
+    return False
+
+
+def read(client, source, item, version, credential):
+    if source == "instagram":
+        return instagram.insights(client,item["external_id"],credential,version,item["data"].get("content_type"))
+    states, diagnostics = {}, {}
+    kind, video = facebook_video_reference(item.get("url") or "")
+    values = facebook_metrics(client,item["external_id"],credential,version,
+                              availability=states,diagnostics=diagnostics,
+                              video_id=item["data"].get("video_id") or video,
+                              content_type=kind or item["data"].get("content_type"))
+    return dict(values,availability=states,diagnostics=diagnostics,source="Facebook Graph API",
+                object_type="post",period="lifetime")
+
+
+def collect(client, org, source, account, credential, version):
+    if not credential or not re.fullmatch(r"[0-9]+",account or ""):
+        return 0, 1
+    with database() as cur:
+        items = repo.read_items(cur,org,source,account)
+        cur.execute("""select item_id,max(observed_at) as last from marketing_content_metric_snapshots
+                       where organization_id=%s and observed_at >= now()-interval '1 hour'
+                       group by item_id""",(org,))
+        last = {r["item_id"]:r["last"] for r in cur.fetchall()}
+    imported = failed = 0
+    for item in items:
+        if not due(item["published_at"],datetime.now(timezone.utc),last.get(item["id"])):
+            continue
+        try:
+            metrics = read(client,source,item,version,credential)
+            now = datetime.now(REPORT_ZONE)
+            sample = dict(metrics=metrics,observed_at=now,api_version=version)
+            if not observations(source,[sample],now.date()):
+                failed += 1
+            else:
+                with database() as cur:
+                    repo.write_snapshot(cur,org,item["id"],now.date(),version,metrics,checkpoint=True)
+                imported += 1
+            if set(metrics["availability"].values()) & {"Authentication failed","Rate limited"}:
+                break
+        except (ContentError,httpx.HTTPError,ValueError,KeyError,TypeError):
+            failed += 1
+    return imported,failed
+
+
+def checkpoints():
+    org = str(UUID(environment("CONTENT_ORGANIZATION_ID")))
+    version = environment("CONTENT_META_API_VERSION","v26.0")
+    if MODE!="live" or version!="v26.0":
+        raise ValueError("Check mode and reviewed Graph version.")
+    page = environment("CONTENT_META_PAGE_ID")
+    token = environment("CONTENT_META_PAGE_ACCESS_TOKEN")
+    with database() as lock, httpx.Client(timeout=30, follow_redirects=False) as client:
+        lock.execute("select pg_try_advisory_xact_lock(hashtextextended(%s,0)) as acquired",(f"content:{org}",))
+        if not lock.fetchone()["acquired"]:
+            return 0
+        fb = collect(client,org,"facebook",page,token,version)
+        print("Facebook checkpoint observations and failures",fb)
+        if environment("CONTENT_INSTAGRAM_SYNC_ENABLED").lower()!="true":
+            return int(bool(fb[1]))
+        fallback = environment("CONTENT_INSTAGRAM_ACCESS_TOKEN")
+        def identify(auth):
+            return (environment("CONTENT_INSTAGRAM_ACCOUNT_ID") or instagram.account(client,page,auth,version),auth)
+        account,credential = instagram.authorized_read(token or fallback,fallback,identify)
+        ig = collect(client,org,"instagram",account,credential,version)
+        print("Instagram checkpoint observations and failures",ig)
+        return int(bool(fb[1] or ig[1]))
+
+
+def scheduled(now=None):
+    """Use one Render environment. The daily job already collects both platforms."""
+    now = now or datetime.now(timezone.utc)
+    if now.astimezone(timezone.utc).hour == 20:
+        from backend import content_jobs
+        print("Daily content and advertising sync (20 UTC)", flush=True)
+        return content_jobs.main([])
+    print("Hourly organic checkpoint scan", flush=True)
+    return checkpoints()
+
+
+if __name__=="__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--scheduled", action="store_true")
+    raise SystemExit(scheduled() if parser.parse_args().scheduled else checkpoints())

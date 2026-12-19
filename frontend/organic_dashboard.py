@@ -31,7 +31,7 @@ def measured_rows(items, details, start, end, errors, mode, commerce, sources, l
 
 def ordered_rows(rows, metric=None):
     first = (["Item", metric, "Group median", "Next test"] if metric else
-             ["Content", "Platform", MEDIA, IMPRESSIONS, "Visibility definition",
+             ["Content", "Platform", MEDIA, "Combined views", "Views per day", "Combined Views per day", "Total engagements", "Engagement rate", "Age at observation (days)", IMPRESSIONS, "Visibility definition",
               "Unique media viewers", REACH, "Likes / Reactions", "Comments", "Shares", "Saves",
               "Post clicks", "Link clicks", "Website sessions", "GA4 purchases", "Shopify orders", "Shopify revenue"])
     first += ["Content type", "Publication date (UTC)", "Data status", "Observed at (UTC)", "Metric notes"]

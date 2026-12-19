@@ -121,9 +121,14 @@ def sync_status(org, source, status, records=0, message=None):
         results[source] = {"status": status, "message": message, "records": records}
 
 
-def write_snapshot(cur, org, item_id, day, version, metrics):
+def write_snapshot(cur, org, item_id, day, version, metrics, *, checkpoint=False):
     scope = (org, item_id, day, version)
     payload = Json(metrics)
+    if checkpoint:
+        cur.execute("""insert into marketing_content_metric_snapshots
+                       (organization_id,item_id,observed_day,api_version,metrics,observed_at)
+                       values (%s,%s,%s,%s,%s,clock_timestamp())""", (*scope,payload))
+        return
     cur.execute("""
         insert into marketing_content_metric_snapshots
             (organization_id,item_id,observed_day,api_version,metrics,observed_at)

@@ -1,5 +1,9 @@
 # Unified paid and organic reports
 
+## Current baseline
+
+Production moved to [8ce8935](https://github.com/adraychen/marketing/commit/8ce89356490372b362d2343444f258b834ccb05c) on December 19. All three account scopes were verified on Overview, All Paid, Meta Ads, Facebook Ads and Instagram Ads. September 20 through December 18 Meta spend was CAD 511.02. All three pairs of paid workbooks and archives matched across 23 sheets each. AI generation was left for separate user testing. The [organic observation revision](ORGANIC_DASHBOARD.md) is local pending approval. Earlier release notes follow.
+
 ## Production verification
 
 Deployed and verified December 19, 2026. GitHub `main` release [4d94be2](https://github.com/adraychen/marketing/commit/4d94be2859576b17926037e2561b1e6e16835ca4) · [Live dashboard](https://okoomarketing.streamlit.app/) · [Render health](https://marketing-5deu.onrender.com/health).

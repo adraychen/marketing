@@ -21,7 +21,7 @@ def days(start, end):
 
 
 def scoped_items(items, platform, selected=None):
-    return [i for i in items if (platform == "All Organic" or i["source"] == PLATFORMS[platform])
+    return [i for i in items if (platform == "All Organic" or (i["source"] in ("facebook", "instagram") if platform == "Meta" else i["source"] == PLATFORMS[platform]))
             and (selected is None or i["id"] == selected)]
 
 

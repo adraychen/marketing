@@ -10,7 +10,7 @@ from frontend.views import table
 
 
 def tools(base, items, selected, platform, start, end, can_edit, commerce):
-    if platform not in ("Facebook", "Instagram", "All Organic"):
+    if platform not in ("Facebook", "Instagram", "Meta", "All Organic"):
         return
     st.caption("Verified organic enquiries count genuine conversations by enquiry date. A blank means none verified in the log. "
                "Clicks and purchase status in this log never create sales.")
@@ -45,7 +45,7 @@ def tools(base, items, selected, platform, start, end, can_edit, commerce):
             if not st.checkbox("Open enquiry log", key=f"open-enquiries:{base}"):
                 return
             entries = call(route + "/enquiries", params={"start": str(start), "end": str(end)})
-            entries = {r["id"]: r for r in entries if not r.get("traffic_source") and (platform == "All Organic" or r["platform"] == platform.lower())}
+            entries = {r["id"]: r for r in entries if not r.get("traffic_source") and (platform in ("Meta", "All Organic") or r["platform"] == platform.lower())}
             organic = [r for r in entries.values() if not r["is_test"] and r["evidence"] in VERIFIED
                        and (selected is None or r["item_id"] == selected)]
             if organic:
@@ -70,7 +70,7 @@ def edit(route, entries, posts, links, platform, start, end):
                             format_func=lambda key: label(key) if key else "New enquiry")
     row = entries.get(selected, {})
     key = f"{route}:{selected}:{platform}"
-    networks = ["facebook", "instagram"] if platform == "All Organic" else [platform.lower()]
+    networks = ["facebook", "instagram"] if platform in ("Meta", "All Organic") else [platform.lower()]
     network = st.selectbox("Enquiry platform", networks, index=networks.index(row.get("platform", networks[0])),
                            format_func=str.title, key="enquiry-platform:" + key)
     post_ids = [None, *(i for i in posts if posts[i]["source"] == network)]

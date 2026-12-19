@@ -1,5 +1,6 @@
 """Read-only helpers for stored performance. No customer identifiers."""
 from collections import defaultdict
+from backend import organic_observations as obs
 from datetime import date
 from fastapi.encoders import jsonable_encoder
 
@@ -8,7 +9,7 @@ from backend.organic_scope import projected_details, organic_page, local_day
 from backend import content_repository, facebook_analytics, commerce
 
 
-def history(org, first, end):
+def history(org, first, end, latest=False):
     from backend.overview_samples import extra_samples
     with database() as cur:
         cur.execute("""select id,source,external_id,data,published_at from marketing_content_items
@@ -33,6 +34,19 @@ def history(org, first, end):
         history=[r for r in observations[k] if not item["published_at"] or r["observed_at"]>=item["published_at"]]
         details[str(k)] = projected_details(dict(source=item["source"],daily=daily[k],metadata=metadata,history=history,
                                                 snapshots=[],links=[]),end)
+        details[str(k)]["observations"] = obs.observations(item["source"], history, date.max if latest else end)
+        # Include only reviewed statuses, never raw Graph diagnostics or response bodies.
+        statuses={}
+        for observation in history:
+            if local_day(observation["observed_at"])>end or observation.get("api_version")!="v26.0":
+                continue
+            raw=observation.get("metrics") or {}
+            if raw.get("test") or raw.get("period","lifetime")!="lifetime":
+                continue
+            for field,state in (raw.get("availability") or {}).items():
+                if field in (obs.FB if item["source"]=="facebook" else obs.IG):
+                    statuses.setdefault(field,(state,observation["observed_at"]))
+        details[str(k)]["field_status"]=statuses
         for label,cutoff in (("through",end),("latest",date.max)):
             measured={}
             for observation in history:
@@ -65,7 +79,11 @@ def linked_posts(org, report):
                       "Type":", ".join(row["current"]["types"]),"Evidence":row["basis"],
                       "Organic lifetime views":views,"Organic observed":str(observed) if observed else None,
                       "Combined lifetime views":combined,"Combined observed":str(stamp) if stamp else None,
-                      "Paid impressions":paid["impressions"],"Paid clicks":paid["clicks"],"Paid spend CAD":paid["spend"]})
+                      "Paid impressions":paid["impressions"],"Paid clicks":paid["clicks"],"Paid spend CAD":paid["spend"],
+                      "Paid conversations started":paid.get("messaging"),"Paid landing page views":paid.get("landing"),
+                      "Paid website purchases":paid.get("website_purchases"),"Paid tagged visits":paid.get("visits"),
+                      "Paid verified enquiries":paid.get("enquiries"),"Paid Shopify orders":paid.get("orders"),
+                      "Paid Shopify sales CAD":paid.get("sales")})
     return pairs
 
 
@@ -85,7 +103,7 @@ class Organic(BaseModel):
     latest: bool = False
     snapshots: bool = False
     recent: bool = False
-    platform: Literal["All Organic","Instagram","Facebook","Shopify Blog","Reddit"] = "All Organic"
+    platform: Literal["All Organic","Meta","Instagram","Facebook","Shopify Blog","Reddit"] = "All Organic"
     ids: list[str] = Field(default_factory=list,max_length=500)
     kinds: list[str] = Field(default_factory=list,max_length=100)
 
@@ -98,14 +116,14 @@ def project(f, catalog, details, page, current, prior, linked=(), errors=()):
     before,until=previous_period(start,end)
     items = [r for r in scoped_items(catalog["items"],f.platform)
              if (local_day(r.get("published_at")) or end)<=end]
-    names = list(PLATFORMS) if f.platform=="All Organic" else [f.platform]
+    names = list(PLATFORMS) if f.platform=="All Organic" else ["Facebook","Instagram"] if f.platform=="Meta" else [f.platform]
     basis = "Lifetime Performance" if f.snapshots else "Selected Period Performance"
     options = {}
-    def rows_for(first,last,data,previous=False):
+    def rows_for(first,last,data,previous=False, snapshots=False, latest=False):
         scope = [r for r in items if (local_day(r.get("published_at")) or last)<=last
                  and (not f.recent or (local_day(r.get("published_at")) or date.min)>=first)]
-        rows = content_rows(scope,details,first,last,{}, "Selected Period Performance" if previous else basis,
-                            sources=catalog["sources"],latest=f.latest)
+        rows = content_rows(scope,details,first,last,{}, "Lifetime Performance" if snapshots else "Selected Period Performance",
+                            sources=catalog["sources"],latest=latest)
         output = []
         for r in rows:
             k = r["Content ID"]
@@ -116,16 +134,15 @@ def project(f, catalog, details, page, current, prior, linked=(), errors=()):
             meta = details.get(k,{}).get("metadata",{})
             r["Full caption"] = meta.get("caption") or meta.get("message") or r["Content"]
             r["Content"] = r["Content"][:64]
-            if f.snapshots and not previous:
-                samples=details.get(k,{}).get("latest" if f.latest else "through",{})
+            if snapshots:
+                samples=details.get(k,{}).get("latest" if latest else "through",{})
                 for field,(value,stamp) in samples.items():
                     if r["Platform"]=="Instagram":
                         label={"saved":"Saves","shares":"Shares","reach":REACH}.get(field)
                         if not label:
                             continue
                     else:
-                        label={"post_media_view_paid":"Paid views","post_media_view":"Combined views",
-                               "post_total_media_view_unique":"Combined unique viewers"}.get(field,"Combined "+field.replace("_"," "))
+                        label=obs.FB.get(field,"Combined "+field.replace("_"," "))
                     r[label]=value
                     r[label+" observed (UTC)"]=stamp
                 if samples and r.get("Data status")=="Unavailable":
@@ -133,8 +150,20 @@ def project(f, catalog, details, page, current, prior, linked=(), errors=()):
             attach(r,data,item=True)
             output.append(r)
         return output
-    rows = rows_for(start,end,current)
+    period = rows_for(start,end,current)
+    lifetime = rows_for(start,end,current,snapshots=True)
     old = [] if f.lifetime else rows_for(before,until,prior,True)
+    coverage, _ = obs.evaluate(period,details,start,end)
+    historical, checkpoints = obs.evaluate(lifetime,details,start,end,True)
+    earlier, _ = obs.evaluate(old,details,before,until)
+    rows = lifetime if f.snapshots else period
+    latest_metrics = []
+    if f.snapshots and f.latest:
+        rows = rows_for(start,end,current,snapshots=True,latest=True)
+        latest_end=max([end]+[local_day(t) for r in rows for t,_ in details.get(r["Content ID"],{}).get("observations",[])])
+        latest_metrics,_ = obs.evaluate(rows,details,start,latest_end,True)
+    coverage = [dict(r,Basis=basis_name) for basis_name, records in (
+        ("Selected period",coverage),("Lifetime",historical),("Previous period",earlier),("Latest available",latest_metrics)) for r in records]
     restricted = bool(f.ids or f.kinds or f.recent)
     def platforms(records,first,last,data):
         output = []
@@ -184,13 +213,36 @@ def project(f, catalog, details, page, current, prior, linked=(), errors=()):
             values=metrics([],details,segment).get(VIDEO)
             if values:
                 series[f"{VIDEO} · UTC{offset}"]=values
-    add_daily(series, [current,prior], names, rows, restricted)
-    pairs=[r for r in linked if any(i["Platform ID"]==r["Platform ID"] and i["Platform"]==r["Platform"] for i in rows)]
+    add_daily(series, [current], names, period, restricted)
+    if not f.lifetime:
+        add_daily(series, [prior], names, old, restricted)
+    originals = {(r["Platform"], r["Platform ID"]):r for r in period if r["Platform ID"]}
+    pairs = []
+    for pair in linked:
+        original = originals.get((pair["Platform"],pair["Platform ID"]))
+        if original:
+            pairs.append({**pair,"Original publication":original["Content"],
+                          **{"Original · "+k:original.get(k) for k in
+                             (MEDIA,"Combined views","Views through UTC","Combined Views through UTC",
+                              "Tagged sessions","Verified organic enquiries","Shopify orders","Shopify revenue")}})
     links=[{**{k:r.get(k) for k in ("item_id","content_tag","campaign")},"url":export_link(r["url"])}
            for r in current.get("registered_links",[]) if r["item_id"] in ids]
     sources=[{k:r.get(k) for k in ("source","status","last_success_at","finished_at","records")} for r in catalog["sources"]]
+    for source in sources:
+        window = next((x for x in current.get("coverage",[]) if x["source"]==source["source"]),None)
+        if window:
+            source.update({"Covered from":window.get("start_day"),"Covered through":window.get("end_day"),
+                           "Full date coverage":window.get("complete")})
     result=dict(scope=scope,platforms=platforms_now,previous=previous,rows=rows,old=old,values=series,linked=pairs,
                 links=links,options=options,sources=sources,errors=list(errors))
+    result.update(availability=[{"Platform":row["Platform"],"Platform ID":row["Platform ID"],
+                                 "Field":name,"Latest API status":status,"Checked UTC":stamp}
+                                for row in period for name,(status,stamp) in
+                                sorted(details.get(row["Content ID"],{}).get("field_status",{}).items())],
+                  observed_summary=obs.summaries(period,lifetime,old),
+                  timeline=list(obs.history_rows(period,details,start,end)),period=period,lifetime_rows=lifetime,checkpoints=checkpoints,coverage=coverage,
+                  products=list(obs.groups(period,"Citizen reference")),formats=list(obs.groups(period,"Content type")),
+                  themes=list(obs.groups(period,"Caption themes")))
     result["version"]=sha256(json.dumps(result,default=str,sort_keys=True).encode()).hexdigest()
     return result
 
@@ -206,7 +258,7 @@ def organic(org,f):
     before,until=previous_period(f.start,f.end)
     first=f.start if f.lifetime else before
     catalog=jsonable_encoder(content_repository.catalog(org))
-    details=history(org,first,f.end)
+    details=history(org,first,f.end,latest=f.latest and f.snapshots)
     errors=[]
     def optional(label,fn,fallback):
         try:
@@ -221,7 +273,7 @@ def organic(org,f):
     return project(f,catalog,details,page,current,prior,linked,errors)
 
 
-COMPARISONS = ("Platforms","Individual content","Content formats","Original vs paid")
+COMPARISONS = ("Platforms","Individual content","Content formats","Citizen models","Caption themes","Promotion candidates","Original vs paid")
 FIELDS = ("Content published",MEDIA,VIDEO,REACH,IMPRESSIONS,"Likes / Reactions","Comments","Shares","Saves",
           "Total engagements","Organic account interactions","Engagement rate","Link clicks","Website sessions",
           "Tagged sessions","Verified organic enquiries","Shopify orders","Shopify revenue","GA4 purchases",
@@ -236,6 +288,8 @@ def evidence(report,level,objective):
     labels={}
     samples=[]
     records=report["platforms"] if level=="Platforms" else report["linked"] if level=="Original vs paid" else report["rows"]
+    if level in ("Citizen models","Caption themes","Promotion candidates"):
+        records = [r for r in report["period"] if r["Platform"] in ("Facebook","Instagram")]
     if not records or len(records)>40:
         raise ValueError("Choose between one and forty comparison items with available evidence.")
     for idx,r in enumerate(records,1):
@@ -245,20 +299,34 @@ def evidence(report,level,objective):
         kind=str(r.get("Content type")).lower()
         sample={"alias":alias,"platform":r["Platform"],"format":kind if kind in known else "unknown",
                 "published":r.get("Publication date (UTC)"),"observed":r.get("Observed at (UTC)")}
-        fields=FIELDS+("Paid impressions","Paid clicks","Paid spend CAD","Organic lifetime views","Combined lifetime views","Combined views","Combined reactions","Combined comments","Combined shares")
+        fields=FIELDS+("Age at observation (days)","Views per day","Engagements per day","Combined Views per day",
+                       "Combined link clicks","Paid conversations started","Paid landing page views","Paid verified enquiries",
+                       "Paid Shopify orders","Paid Shopify sales CAD","Paid impressions","Paid clicks","Paid spend CAD","Organic lifetime views","Combined lifetime views","Combined views","Combined reactions","Combined comments","Combined shares")
         sample["values"]={k:r[k] for k in fields if isinstance(r.get(k),(int,float))}
+        if level in ("Citizen models","Caption themes","Promotion candidates"):
+            sample["basis"]="Selected-period observed spans"
         sample["coverage"]=r.get("Data status")
+        if level=="Original vs paid":
+            sample["original_period"] = {k:v for k,v in r.items() if k.startswith("Original · ") and isinstance(v,(float,int))}
+        if level=="Platforms":
+            sample["observed_subtotals"] = [x for x in report.get("observed_summary",[]) if x["Platform"]==r["Platform"]]
+        if "Full caption" in r:
+            sample.update(obs.features(r["Full caption"]))
+            sample["view_span"] = [r.get("Views from UTC"),r.get("Views through UTC")]
+            sample["combined_span"] = [r.get("Combined Views from UTC"),r.get("Combined Views through UTC")]
         if level=="Platforms":
             sample["previous"] = next(({k:p[k] for k in fields if isinstance(p.get(k),(int,float))}
                                        for p in report["previous"] if p["Platform"]==r["Platform"]),{})
         samples.append(sample)
-    if not any(r["values"] for r in samples):
+    if not any(set(r["values"])-{"Age at observation (days)"} or r.get("observed_subtotals") for r in samples):
         raise ValueError("No measured values in this selection.")
     return {"scope":{k:v for k,v in scope.items() if k not in ("content","formats")},"objective":objective,
             "comparison":level,"sections":SECTIONS,"items":samples,
             "limits":"Combined means paid and organic together. Never count it as organic-only. Only reported values. Facebook Page video, post views and search impressions are distinct. "
             "GA4 article engagement uses sessions, social engagement uses compatible views. Shopify uses tagged last visits. "
-            "Compare formats within platform and similar observation ages only. Missing data and costs are unknown."}, labels
+            "Compare formats, Citizen references and caption themes only across similar ages, scopes and spans. Give sample sizes. "
+            "Treat themes as hypotheses. Never recommend boosting on lifetime totals or mixed delivery alone. "
+            "Require comparable organic rates, coverage and outcome signals. Never infer enquiries or leads from messages. Missing data and costs are unknown."}, labels
 
 
 def export_link(url):

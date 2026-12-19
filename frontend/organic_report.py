@@ -4,6 +4,7 @@ import streamlit as st
 
 from backend.organic_scope import local_day, instagram_period, MEDIA, REACH
 from backend.reporting import FIELDS
+from backend.organic_observations import OBJECTIVES
 from frontend import reporting, views
 from frontend.client import call, APIError
 from frontend.meta_performance import dates, analysis
@@ -38,7 +39,7 @@ def show(base,org_id,can_edit):
     lifetime=not window["start"]
     start=min([local_day(i.get("published_at")) or end for i in catalog["items"]]+[end]) if lifetime else date.fromisoformat(window["start"])
     st.session_state["paid-saved:"+base]=(start,end)
-    platform=st.radio("Organic platform",["All Organic","Facebook","Instagram","Reddit","Shopify Blog"],horizontal=True,key=prefix+":platform")
+    platform=st.radio("Organic platform",["All Organic","Meta","Facebook","Instagram","Reddit","Shopify Blog"],horizontal=True,key=prefix+":platform")
     a,b=st.columns(2)
     recent=a.radio("Content publication",["All publication dates","Published during selected dates"],horizontal=True)== "Published during selected dates"
     snapshots=b.radio("Content performance basis",["Selected Period Performance","Lifetime Performance"],
@@ -63,7 +64,7 @@ def show(base,org_id,can_edit):
     slot=reporting.control(prefix)
     rows=report["rows"]
     platforms=report["platforms"]
-    if platform in ("Instagram","All Organic") and not (kinds or ids or recent) and (end-start).days<30:
+    if platform in ("Instagram","Meta","All Organic") and not (kinds or ids or recent) and (end-start).days<30:
         from frontend.instagram_report import account
         try:
             response=account(route,start,end,organic=True) or {}
@@ -85,15 +86,35 @@ def show(base,org_id,can_edit):
         columns[i%3].metric(r["Platform"]+" · "+label,formatted,border=True,help="Previous "+str(reporting.clean(r["Previous"])))
     if not visible:
         st.info("No verified activity metrics for these filters.")
+    if platform=="Meta":
+        totals=combined(platforms)
+        matches=sum(bool(r.get("Matching copy on other platform")) for r in report["period"] if r.get("Published in period"))
+        st.caption("Meta counts platform publications. "+str(matches//2)+" same-copy pairs published in range. "
+                   "Identical captions do not establish identical media. Unique audiences are never added.")
+        views.table(totals)
     st.subheader("Platform performance")
     views.table(platforms)
     st.caption("Facebook Page plays require three seconds or nearly the whole clip. Search impressions and Instagram views use separate definitions. N/A indicates missing or incompatible measurements.")
+    if report.get("observed_summary"):
+        st.caption("Post measurements by basis · coverage counts publications with a value. Observed spans may differ. These subtotals overlap account metrics.")
+        views.table(report["observed_summary"])
     if not lifetime:
         with st.expander("Previous-period comparisons"):
             views.table([r for r in kpis if r["Current"] is not None or r["Previous"] is not None])
     st.subheader("Detailed performance")
-    st.caption("Combined values include organic and paid delivery. Post lifetime measurements use one verified observation per metric. Daily post activity cannot be inferred from snapshots.")
+    st.caption("Combined includes paid delivery. Period counters show observed net changes only, from publication or the first observation in range. Partial spans exclude unobserved time. Website and enquiry dates follow the selected period.")
     detail=ordered_rows(rows)
+    if report.get("coverage"):
+        with st.expander("Observation coverage and age comparisons"):
+            st.caption("Only exact checkpoints measure a full window. Earlier readings show partial progress only. Daily rates use elapsed hours, including partial days.")
+            views.table(report["checkpoints"])
+            views.table(report["coverage"])
+        with st.expander("Citizen references, formats and caption themes"):
+            st.caption("Selected-period observed subtotals by platform. References and themes are extracted from captions. A caption match does not prove a shared creative.")
+            for group in ("products","formats","themes"):
+                views.table(report[group],widget_key=prefix+":"+group)
+        with st.expander("Business objectives and measurement rules"):
+            views.table(definitions())
     views.table([{k:v for k,v in r.items() if k!="Full caption"} for r in detail])
     if rows:
         with st.expander("Full captions and publication details"):
@@ -112,7 +133,7 @@ def show(base,org_id,can_edit):
     st.subheader("Customer enquiries and tracked links")
     from frontend.enquiries import tools
     commerce={}
-    if can_edit and platform in ("Facebook","Instagram","All Organic"):
+    if can_edit and platform in ("Facebook","Instagram","Meta","All Organic"):
         try:
             commerce=call(base+"/commerce",params={"start":str(max(start,end-timedelta(days=365))),"end":str(end)})
         except APIError:
@@ -121,25 +142,80 @@ def show(base,org_id,can_edit):
     analysis(base,report,filters,prefix,organic=True)
     with st.expander("Data availability and synchronization"):
         views.table(report["sources"])
+        if report.get("availability"):
+            st.caption("Latest field checks through the selected end. Earlier successful readings remain available with their original times.")
+            views.table(report["availability"])
         for error in report["errors"]:
             st.warning(error)
-        st.caption("Only confirmed organic segments are included. Instagram account insights require 30 days or fewer. Reddit imports are unavailable. Shopify uses uniquely tagged last visits. Unmatched orders remain in Overview. Changes require comparable coverage.")
+        for name in ("GA4","Shopify"):
+            cutoffs=sorted({r[name+" import coverage"] for r in platforms if r.get(name+" import coverage")})
+            if cutoffs:
+                st.caption(name+" import coverage · "+", ".join(cutoffs))
+        st.caption("Only confirmed organic segments count toward organic totals. Unsplit performance is labelled Combined. Instagram account insights require 30 days or fewer. Reddit imports are unavailable. Shopify uses uniquely tagged last visits. Unmatched orders remain in Overview. Changes require comparable coverage.")
+    sheets=build_sheets(report,daily,kpis,detail)
+    reporting.download(slot,"organic",scope,sheets,reporting.cached(base,report["version"]))
+    if platform in ("All Organic","Facebook","Shopify Blog") and st.checkbox("Open existing content tools",key="organic-tools:"+base):
+        from frontend.content_marketing import show_content_marketing
+        name=platform if platform!="All Organic" else st.radio("Content tools platform",["Facebook","Shopify Blog"],horizontal=True)
+        show_content_marketing(base,"facebook" if name=="Facebook" else "shopify",dates=(start,end),latest=latest)
+
+
+def definitions():
+    return [{"Objective":key,"Definition":value} for key,value in OBJECTIVES.items()] + [
+        {"Objective":"Period", "Definition":"Net change between in-range observations or from publication for new posts. Missing boundaries are excluded. Declining counters are not activity."},
+        {"Objective":"Lifetime", "Definition":"Latest successful value per metric at cutoff. Website and sales evidence uses selected dates."},
+        {"Objective":"Windows", "Definition":"Only Exact measures the entire window. Earlier observations are partial. Rates per day use actual elapsed seconds / 86400."},
+        {"Objective":"Scope", "Definition":"Combined includes paid. Never add it to paid or organic. Reach and unique viewers are non-additive. N/A means unavailable or incompatible."}]
+
+
+def combined(platforms):
+    output=[]
+    for label in ("Content published","Verified organic enquiries","Tagged sessions","Shopify orders","Shopify revenue"):
+        observed=[r[label] for r in platforms if r.get(label) is not None]
+        output.append({"Platform":"Total reported","Metric":label,"Current":sum(observed) if observed else None,
+                       "Platform coverage":f"{len(observed)}/{len(platforms)}"})
+    return output
+
+
+def build_sheets(report,daily,kpis=None,detail=None):
+    platforms=report["platforms"]
+    if detail is None:
+        detail=ordered_rows(report["rows"])
+    if kpis is None:
+        kpis=list(comparisons(report))
     def subset(keys):
         return [{k:r.get(k) for k in keys} for r in platforms]
-    summary=[]
-    for label in ("Content published","Verified organic enquiries","Shopify orders","Shopify revenue"):
-        observed=[r[label] for r in platforms if r.get(label) is not None]
-        if observed:
-            summary.append({"Platform":"Total reported","Metric":label,"Current":sum(observed),
-                            "Platform coverage":f"{len(observed)}/{len(platforms)}"})
+    summary=combined(platforms)
     sheets={"Performance summary":kpis+summary,"Platforms":platforms,"Content":detail,"Daily":daily,
             "Previous period":report["previous"],"Previous content":report["old"],
             "Enquiries and links":report["links"]+subset(["Platform","Verified organic enquiries","Enquiry basis"]),
             "Shopify attribution":subset(["Platform","Shopify orders","Shopify revenue","Shopify method","Shopify attribution"]),
             "Boost comparison":report["linked"],"Source status":report["sources"]+[{"Warning":w} for w in report["errors"]],
             "Metric definitions":subset(["Platform","Metric notes","Visibility definition","GA4 method","Shopify method","Social coverage"])}
-    reporting.download(slot,"organic",scope,sheets,reporting.cached(base,report["version"]))
-    if platform in ("All Organic","Facebook","Shopify Blog") and st.checkbox("Open existing content tools",key="organic-tools:"+base):
-        from frontend.content_marketing import show_content_marketing
-        name=platform if platform!="All Organic" else st.radio("Content tools platform",["Facebook","Shopify Blog"],horizontal=True)
-        show_content_marketing(base,"facebook" if name=="Facebook" else "shopify",dates=(start,end),latest=latest)
+    if report.get("period") is not None:
+        def reader_rows(rows):
+            first = ("Platform","Content","Content type","Publication date (UTC)","Observed at (UTC)",
+                     "Data status","Published in period","Age at observation (days)",MEDIA,
+                     "Combined views","Views per day","Combined Views per day","Engagements per day",
+                     "Total engagements","Engagement rate","Combined reactions","Combined link clicks",
+                     "Tagged sessions","Verified organic enquiries","Shopify orders","Shopify revenue","Platform ID")
+            return [{**{k:r.get(k) for k in first}, **{k:v for k,v in r.items()
+                     if not k.startswith(("Discovery ","Post insights ","Graph API","Reporting policy","Source "))
+                     and k not in ("Full caption","Content ID")}} for r in rows]
+        sheets["Matching captions"]=[{"Facebook ID":r["Platform ID"],"Instagram ID":r["Matching copy on other platform"],
+                    "Publication (UTC)":r["Publication date (UTC)"],"Caption":r["Full caption"],
+                    "Evidence":"Same normalized caption within 24 hours. Media identity unverified."}
+                    for r in report["period"] if r["Platform"]=="Facebook" and r.get("Matching copy on other platform")]
+        sheets["Content identifiers"]=[{k:r.get(k) for k in ("Platform","Platform ID","Content ID","URL","Full caption",
+                    "Source object","Source metrics","Reporting policy","Graph API version")} for r in report["lifetime_rows"]]
+        sheets["Previous content"]=reader_rows(report["old"])
+        sheets.update({"API field availability":report["availability"],"Post subtotals":report["observed_summary"],"Lifetime snapshots":report["timeline"],
+                       "Selected period":reader_rows(report["period"]),"Lifetime through end":reader_rows(report["lifetime_rows"]),
+                       "Observation windows":report["checkpoints"],"Metric coverage":report["coverage"],
+                       "Citizen references":report["products"],"Creative formats":report["formats"],
+                       "Caption themes":report["themes"],"Objectives":definitions(),
+                       "GA4 attribution":subset(["Platform","Tagged sessions","GA4 purchases","GA4 revenue","GA4 import coverage","GA4 method"]),
+                       "Traffic and enquiries":[{k:r.get(k) for k in ("Platform","Platform ID","Content","Tagged sessions",
+                            "Verified organic enquiries","Qualified leads","Organic messaging conversations","Shopify orders","Shopify revenue")}
+                            for r in report["period"]]})
+    return sheets

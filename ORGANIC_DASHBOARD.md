@@ -1,5 +1,25 @@
 # Organic Marketing
 
+## Local revision awaiting approval · December 19, 2026
+
+Baseline [8ce8935](https://github.com/adraychen/marketing/commit/8ce89356490372b362d2343444f258b834ccb05c) is the verified multi-account production release. The following changes are local. They supersede older reporting guidance below for the shared organic page only.
+
+- The Meta selector in `frontend/organic_report.py` uses the same endpoint as Facebook and Instagram. Count publications independently by platform. A long matching caption within one day indicates shared copy only. Do not deduplicate creatives without verified media identity.
+- `backend/reporting.py` selects tenant-scoped evidence. `backend/organic_observations.py` verifies each reading through the Toronto cutoff. Existing counters use the first and last valid in-range observation. New publications use the reported count through the observed instant. Endpoints do not represent complete calendar days. A lower endpoint is unavailable. Intermediate corrections are flagged. Never sum successive snapshots, distinct reach, or combined and paid views.
+- Exports retain selected, previous and through-end lifetime detail under every display basis. A latest override affects the display and its Content sheet only. Lifetime date ranges have no preceding period. The lifetime snapshot sheet records actual readings in the selected range. Website and enquiry evidence stays on its own calendar dates. Only identified tags and confirmed organic enquiries count.
+- Rates per day use actual elapsed hours. A short observation is volatile. Compare like ages and definitions only. Paid comparisons repeat the original evidence for context and are already included in paid totals. AI receives caption features and model references, never the full caption or private enquiry log. A theme is a hypothesis.
+- The existing daily Render job discovers publications and collects lifetime observations. Use `python -m backend.organic_checkpoints --scheduled` on the existing Render job at `0 * * * *` UTC. At 20 UTC this runs the original daily sync including both platforms. Other hours run the targeted collector. For a manual full sync use `python -m backend.content_jobs`. It reads active discovered posts due in the next hour, shares the content lock and preserves same-day checkpoints even if unchanged. Targeted scans do not run paid or commerce jobs. Check the next job log for each platform and compare actual observation timestamps. Discovery delays, lock overlap, API errors and hourly granularity can leave incomplete windows. Only an observation exactly at the target measures the full requested window.
+- No SQL migration is needed. Keep the existing daily job. Verify `marketing_commerce_coverage` after each run. The scheduled 20:00 UTC refresh queries completed days, so the latest selectable date can temporarily lead imported GA4 and Shopify dates before the next run.
+- Test `tests/test_organic_observations.py` plus the full suite with an isolated migrated PostgreSQL test database and `TEST_LOCAL_UI=1`. Never assign the production URL to test database variables.
+
+### December 1–18 local validation
+
+The December 19 daily job brought GA4 store and channels and Shopify orders through December 18. Instagram insights succeeded. Facebook post insights remained partial. Supabase returned Graph error 10 for comments, no explicit non-ad view bucket, and no usable share count. No new permission has been requested.
+
+Read-only sample generation used a single repeatable-read Supabase snapshot. The Meta, Facebook and Instagram reports reconciled across both bases, previous-period rows, coverage, windows and all 330 in-period observations. Facebook had 21 records, 10 newly published, 100 combined observed views including 91 from new posts, and 406 through-end lifetime views. Instagram had five new publications and 38 organic views, with zero reported interactions. Four pairs had matching captions. No exact age boundary was observed. The Promaster Dive post 18153897481566287 linked to paid ad 120250533577790543 with CAD 5.73 and three conversations. The November sale remained Instagram Paid, one order at CAD 314.50.
+
+Each local workbook matched all 28 CSV files, 61,029 cells across the three pairs. The suite passed 386 tests with one authorized live Google Ads check skipped. AI evidence was validated locally without calling Groq. These are local results, not live UI verification. No change to the production scheduler has been made.
+
 See the [December 19 production verification](UNIFIED_REPORTING.md#production-verification) for the current page, source files and verified exports. The September 20–December 18 live window had 30 content items. The earlier 28-item sample used a different window. Use the reporting basis and cutoff in the exported Report scope sheet when comparing results.
 
 ## Overview and Organic Marketing

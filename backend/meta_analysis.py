@@ -5,6 +5,7 @@ from backend.review_ai import structured_review
 OBJECTIVES = {
     "Sales": ("orders", "sales", "shop_cpa", "shop_roas", "website_purchases", "website_purchase_value",
               "meta_cpa", "meta_roas", "gross_margin"),
+    "Customer acquisition": ("new_customers", "enquiries", "leads", "cpl", "newsletter", "registrations"),
     "Acquisition": ("new_customers", "enquiries", "leads", "cpl", "newsletter", "registrations"),
     "Traffic": ("inline_link_clicks", "link_ctr", "link_cpc", "landing", "visits"),
     "Awareness": ("reach", "impressions", "cpm", "frequency"),

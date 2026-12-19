@@ -242,7 +242,7 @@ def analysis(base, report, filters, prefix, organic=False):
     st.subheader("AI Performance Analysis")
     left,right = st.columns(2)
     level = left.selectbox("Compare", COMPARISONS if organic else LEVELS, key=prefix+":comparison")
-    objective = right.selectbox("Evaluation objective", list(OBJECTIVES), key=prefix+":objective")
+    objective = right.selectbox("Evaluation objective", [k for k in OBJECTIVES if k!="Acquisition"], key=prefix+":objective")
     st.caption("Uses aggregate evidence from the selected dates and filters. Groq receives aliases and metrics only. Recommendations are advisory.")
     evidence_key = (base, report["version"], level, objective)
     cache = st.session_state.setdefault("meta-analysis-cache", {})
