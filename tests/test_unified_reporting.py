@@ -124,6 +124,13 @@ def test_organic_ai_version_and_minimal_payload(monkeypatch):
     assert result["version"]=="current" and len(calls)==1
     assert all(word not in calls[0].lower() for word in ("secret","private","sensitive"))
     assert "Combined views" in calls[0]
+    report.update(platforms=[{"Platform":"Facebook","Content published":10}],previous=[],
+                  observed_summary=[{"Platform":"Facebook","Basis":"Previous observed",
+                                     "Combined views":262,"Combined views coverage":"11/11"},
+                                    {"Platform":"Facebook","Basis":"Period observed","Combined views":100}])
+    result=main.organic_analysis("org",args[1],"Platforms","Awareness","current",{"role":"admin"})
+    assert END.isoformat() in result["summary"] and "262 (11/11 posts)" in result["summary"]
+    assert "Facebook scope" in result["summary"] and "262" not in calls[-1] and "100" in calls[-1]
 
 
 def test_daily_contacts_exclude_other_items_and_unknown_sources():

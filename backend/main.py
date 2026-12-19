@@ -684,7 +684,24 @@ def organic_analysis(org: str, filters: reporting.Organic, level: str, objective
         raise HTTPException(409,"Source data changed. Refresh the report first.")
     try:
         evidence,labels=reporting.evidence(report,level,objective)
+        # Render dates and differently sampled historical totals outside the model.
+        header = [f"**Selected period** · {filters.start.isoformat()} – {filters.end.isoformat()}"]
+        for key in ("start", "end", "previous_start", "previous_end", "cutoff"):
+            evidence["scope"].pop(key, None)
+        for item in evidence["items"]:
+            rows = item.get("observed_subtotals", [])
+            for row in rows:
+                if row["Basis"] == "Previous observed":
+                    for metric in ("Combined views", "Organic media views"):
+                        if row.get(metric) is not None:
+                            header.append(f"{item['platform']} · Previous sample · {metric} · "
+                                          f"{row[metric]} ({row[metric+' coverage']} posts). "
+                                          "Observation spans and samples can differ. No trend inferred.")
+            if rows:
+                item["observed_subtotals"] = [r for r in rows if r["Basis"] != "Previous observed"]
         instructions = meta_analysis.INSTRUCTIONS + (
+            " The dashboard supplies dates and historical sample totals separately. Omit calendar dates."
+            " Never infer trends from differently sampled totals or compare combined views with organic views."
             " Always call unsplit Facebook views combined (paid and organic). Never present these as organic-only,"
             " even in headlines. Do not combine them with Instagram views. Observation spans are not full days."
         )
@@ -692,6 +709,7 @@ def organic_analysis(org: str, filters: reporting.Organic, level: str, objective
         if any(item["platform"] == "Facebook" for item in evidence["items"]):
             review["summary"] = ("**Facebook scope** · Combined views include any paid delivery. "
                                  "Only an explicit non-ad breakdown verifies organic views.\n\n" + review["summary"])
+        review["summary"] = "\n\n".join(header + [review["summary"]])
         return {**review,"version":version,"labels":labels}
     except ValueError as exc:
         raise HTTPException(422,str(exc)) from None
