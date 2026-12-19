@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from math import fsum
 
-from backend import commerce, content_repository, demo, overview_paid as paid
+from backend import meta_accounts, commerce, content_repository, demo, overview_paid as paid
 from backend.metrics import previous_period, ratio
 from backend.organic_outcomes import outcomes
 from backend.organic_scope import FB_VIEW, measurement, utc
@@ -13,7 +13,7 @@ def calendar(start, end):
     return [start + timedelta(days=n) for n in range((end - start).days + 1)]
 
 
-def history(cur, org):
+def history(cur, org, account_id=""):
     # Include retained facts outside the most recent successful sync windows.
     cur.execute("""with tenant as (select %s::uuid organization_id)
         select source,min(first_day) as first,max(last_day) as last from (
@@ -32,10 +32,10 @@ def history(cur, org):
             join tenant using(organization_id) where kind='campaigns'
         union all select 'Reddit Ads',min(day),max(day) from marketing_paid_observations
             join tenant using(organization_id) where breakdown='base'
-        union all select 'Meta Ads',synced_from,synced_through from marketing_meta_ads_accounts join tenant using(organization_id)
-        union all select 'Meta Ads',min(day),max(day) from marketing_meta_ads_daily join tenant using(organization_id)
+        union all select 'Meta Ads',synced_from,synced_through from marketing_meta_ads_accounts join tenant using(organization_id) where account_id=any(%s)
+        union all select 'Meta Ads',min(day),max(day) from marketing_meta_ads_daily join tenant using(organization_id) where account_id=any(%s)
         union all select 'ChatGPT Ads',start_day,end_day from marketing_chatgpt_ads_reports join tenant using(organization_id)
-        ) windows where first_day is not null group by source""", (org,))
+        ) windows where first_day is not null group by source""", (org, list(meta_accounts.selected(account_id)), list(meta_accounts.selected(account_id))))
     ranges = {r["source"]: (r["first"], r["last"]) for r in cur.fetchall()}
     cur.execute("select to_regclass('public.marketing_shopify_sessions_daily') as present")
     if cur.fetchone()["present"]:
@@ -47,16 +47,23 @@ def history(cur, org):
     return ranges
 
 
-def runs(cur, org, ranges):
+def runs(cur, org, ranges, account_id=""):
     cur.execute("""with tenant as (select %s::uuid organization_id), runs as (
         select source,status,finished_at from marketing_content_sync_runs join tenant using(organization_id)
         union all select 'Google Ads',status,finished_at from marketing_sync_runs join tenant using(organization_id)
-        union all select 'Meta Ads',status,finished_at from marketing_meta_ads_sync_runs join tenant using(organization_id)
+        union all select 'Meta Ads',status,finished_at from marketing_meta_ads_sync_runs join tenant using(organization_id) where account_id=any(%s)
         union all select 'ChatGPT Ads',status,finished_at from marketing_chatgpt_ads_sync_runs join tenant using(organization_id)
         ) select distinct on(source) source,status,
            max(finished_at) filter(where status='succeeded') over(partition by source) as success
-           from runs order by source,finished_at desc""", (org,))
+           from runs order by source,finished_at desc""", (org,list(meta_accounts.selected(account_id))))
     result = {r["source"]: r for r in cur.fetchall()}
+    # A more recent success on the other account must not mask a failure.
+    cur.execute("""select distinct on(account_id) account_id,status,finished_at
+                   from marketing_meta_ads_sync_runs where organization_id=%s and account_id=any(%s)
+                   order by account_id,finished_at desc""", (org,list(meta_accounts.selected(account_id))))
+    attempts = cur.fetchall()
+    if attempts and any(r["status"] == "failed" for r in attempts):
+        result.setdefault(paid.META, {})["status"] = "failed"
     result[paid.REDDIT] = result.get("reddit_ads", {})
     if "shopify_sessions" in ranges and not result.get("shopify_sessions", {}).get("success"):
         cur.execute("""select max(collected_at) as stamp from marketing_shopify_sessions_daily
@@ -232,10 +239,10 @@ def build(start, end, lifetime, ranges, latest, data, accounts, samples, funnel)
                 daily={**daily, "spend": ad["series"]}, paid=ad["table"], organic=organic_rows, statuses=statuses)
 
 
-def report(org, start, end):
+def report(org, start, end, account_id=""):
     with database() as cur:
         cur.execute("set transaction isolation level repeatable read, read only")
-        ranges = history(cur, org)
+        ranges = history(cur, org, account_id)
         lifetime = start is None
         if lifetime:
             start = min([end] + [first for first, _ in ranges.values()])
@@ -243,7 +250,7 @@ def report(org, start, end):
                                 daily_start=None if lifetime else previous_period(start, end)[0])
         samples = content_repository.social_coverage(org, start, end, cursor=cur, samples=True)
         funnel = conversion(cur, org, scope(data, "shopify_orders"), start, end, ranges)
-        return build(start, end, lifetime, ranges, runs(cur, org, ranges), data, list(paid.accounts(cur, org, start, end)),
+        return build(start, end, lifetime, ranges, runs(cur, org, ranges, account_id), data, list(paid.accounts(cur, org, start, end, account_id)),
                      samples, funnel)
 
 

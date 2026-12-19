@@ -1,5 +1,7 @@
 # Okoo Marketing Dashboard · Stage 1
 
+**Production reporting · December 19, 2026** — [4d94be2](https://github.com/adraychen/marketing/commit/4d94be2859576b17926037e2561b1e6e16835ca4) is the verified release for Meta Ads, Facebook Ads, Instagram Ads and Organic Marketing. Start with the [December 19 production verification](UNIFIED_REPORTING.md#production-verification) for the migration status, code map, date ranges, export checks and remaining limitations. Each page has one **Download Full Report** control for Excel or CSV ZIP.
+
 **Maintaining Overview?** Start with the [Overview 3 handoff](OVERVIEW.md) for the production baseline, source files, migration and verification checklist.
 
 Organic Content Performance defaults to **Published during selected dates** (UTC). Choose **All publication dates** to include older content. The filter applies to the content selector, table and CSV; platform activity above remains period-based. Lifetime observations are never substituted for selected-period activity.
@@ -244,7 +246,3 @@ Deploy both backend and frontend. No new migration is required for this page. On
 Session renewal retains credentials during temporary network, rate-limit and server failures. A Retry button lets users recover without signing in again. Definitive authentication rejection clears the session; API 401 responses attempt renewal and one replay first. Tokens remain in Streamlit session memory, so browser reloads, new sessions and frontend restarts can still require sign-in. No credentials are persisted to browser storage by this change.
 
 The Meta Paid Advertising page shows only campaigns whose latest imported effective status is ACTIVE (falling back to status when effective status is absent). Cards, campaign details, charts and page exports follow that selection. Ad chart selection resets when the available ad IDs change, avoiding stale selections from archived duplicates. Historical records remain stored.
-
-## Unified reporting update
-
-See [Unified reporting](UNIFIED_REPORTING.md) for the December 19 local implementation, migration order, test instructions and sample reconciliations. This supersedes the per-table export instructions for Meta Ads, Facebook Ads, Instagram Ads and Organic Marketing.

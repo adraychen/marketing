@@ -1,8 +1,10 @@
 # Overview 3 maintenance and production checks
 
-[Live dashboard](https://okoomarketing.streamlit.app/) · [Release f33257b](https://github.com/adraychen/marketing/commit/f33257bc88a60899596d2e0fadd4bc08b5e1b41a) · [API health](https://marketing-5deu.onrender.com/health) · [Render content worker](https://dashboard.render.com/cron/crn-dbnb4a9srm7s738u65k0/events)
+[Live dashboard](https://okoomarketing.streamlit.app/) · [Overview 3 release f33257b](https://github.com/adraychen/marketing/commit/f33257bc88a60899596d2e0fadd4bc08b5e1b41a) · [API health](https://marketing-5deu.onrender.com/health) · [Render content worker](https://dashboard.render.com/cron/crn-dbnb4a9srm7s738u65k0/events)
 
-Verified December 16, 2026 Toronto time. The release identifier uses December 17 UTC. Start here before changing Overview. Preserve the six KPI cards, chart, date controls, compact tables and existing detail-page integrations.
+For the subsequent paid and organic detail-page release, see the [December 19 production verification](UNIFIED_REPORTING.md#production-verification). The live check covered the four reporting pages and their exports. The original Overview checks below remain a separate baseline.
+
+Overview 3 was verified December 16, 2026 Toronto time. The release identifier uses December 17 UTC. Start here before changing Overview. Preserve the six KPI cards, chart, date controls, compact tables and existing detail-page integrations.
 
 ## Where to make changes
 

@@ -279,7 +279,7 @@ def evaluate(data, previous, commerce, extra, status, start, end, storefront):
         shop_currency_ok = shop_purchases is not None and order_coverage[0]['currency'] == currency and all(o['currency'] == currency for o in mapped_orders)
         revenue = float(sum(money(o['amount']) for o in mapped_orders)) if shop_currency_ok else None
         aligned = shop_currency_ok and order_coverage[0]['timezone'] == zone
-        model = next((m['data'] for m in extra.get('cost_models', []) if m['account_id'] == account.get('account_id') and m['campaign_id'] == cid), None)
+        model = next((m['data'] for m in extra.get('cost_models', []) if m['account_id'] == campaign.get('account_id', account.get('account_id')) and m['campaign_id'] == cid), None)
         reported_purchases = purchase_totals(rows, spend_for_ratio, data['coverage'])
         purchase_count = reported_purchases['website_purchases']
         purchase_value = reported_purchases['website_purchase_value']
@@ -348,7 +348,7 @@ def evaluate(data, previous, commerce, extra, status, start, end, storefront):
         daily = []
         for day in sorted({r['day'] for r in rows}):
             daily.extend({'day': day, **s} for s in funnel([r for r in rows if r['day'] == day], [], data['coverage'], False))
-        results.append({'campaign_id': cid, 'campaign': campaign.get('name'), 'currency': currency,
+        results.append({'account_id': campaign.get('account_id', account.get('account_id')), 'campaign_id': cid, 'campaign': campaign.get('name'), 'currency': currency,
                         'confidence': confidence, 'confidence_basis': 'Heuristic: fewer than 100 link clicks or 20 Shopify-attributed orders, or missing coverage, is low confidence; not statistical significance.',
                         'funnel': stages, 'daily_funnel': daily, 'destinations': my_links,
                         'product_outcomes': products, 'ga4_campaign_outcomes': ga_campaign,

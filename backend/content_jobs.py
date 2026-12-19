@@ -529,7 +529,8 @@ def main(argv=None, platforms=None):
     if "meta" in selected and environment("META_ADS_ORGANIZATION_ID") == org:
         try:
             counts = meta_ads.run_sync(org,int(environment("META_ADS_LOOKBACK_DAYS","90")))
-            print(f"meta_ads: succeeded. {counts}",flush=True)
+            failed |= bool(counts.get("partial"))
+            print(f"meta_ads: {'partial' if counts.get('partial') else 'succeeded'}. {counts}",flush=True)
         except meta_ads.SyncBusy:
             print("meta_ads: skipped. A paid-ads sync is already running.",flush=True)
         except UndefinedTable:

@@ -3,13 +3,15 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import httpx
+import psycopg2
+from backend import meta_accounts as policy
 from psycopg2.extras import Json, execute_values
 
 from backend.connectors.meta_ads import MetaAdsError, Reader, configuration, fetch
 from backend.repositories import database
 from backend.meta_platforms import fetch_platforms, reconcile
 
-POLICY = ("Meta paid delivery across all placements in the configured ad account, not Facebook-only placement data. "
+POLICY = ("Meta paid delivery across all placements in the selected advertising accounts, not Facebook-only placement data. "
           "Daily ad rows use account timezone, ad-set unified attribution, and action_report_time=impression. "
           "Website purchases use only offsite_conversion.fb_pixel_purchase. Missing action categories remain unavailable, "
           "not zero. Raw action categories overlap and must not be summed. Meta conversions are separate from Shopify "
@@ -32,11 +34,15 @@ def status(org):
     with database() as cur:
         cur.execute("select account_id,data,synced_from,synced_through,synced_at from marketing_meta_ads_accounts where organization_id=%s order by synced_at desc", (org,))
         accounts = cur.fetchall()
-        cur.execute("select account_id,status,counts,message,finished_at from marketing_meta_ads_sync_runs where organization_id=%s order by finished_at desc limit 20", (org,))
+        cur.execute("""select account_id,status,counts,message,finished_at from (
+                       select *,row_number() over(partition by account_id order by finished_at desc) as position
+                       from marketing_meta_ads_sync_runs where organization_id=%s and account_id=any(%s)
+                       ) recent where position<=20 order by finished_at desc""", (org,list(policy.ACCOUNTS)))
         runs = cur.fetchall()
+    accounts = [a for a in accounts if a["account_id"] in policy.ACCOUNTS]
     expiry = config["token_expires_at"] if config else None
     days = (datetime.fromisoformat(expiry)-datetime.now(timezone.utc)).total_seconds()/86400 if expiry else None
-    return {"configured":bool(config), "account_id":config["account_id"] if config else None,
+    return {"configured":bool(config), "account_ids":policy.ACCOUNTS, "account_id":config["account_id"] if config else None,
             "accounts":accounts, "runs":runs, "token_expires_at":expiry,
             "expiry_source":"Operator supplied; not verified by Meta" if expiry else "Unknown; check Meta Access Token Debugger",
             "token_expiring": days is not None and days<=7, "token_expired":days is not None and days<=0}
@@ -69,7 +75,8 @@ def write_import(cur, org, config, account, resources, metrics, first, end):
         execute_values(cur,"insert into marketing_meta_ads_daily(organization_id,account_id,ad_id,day,campaign_id,adset_id,data) values %s",
                        [(org,account_id,row["ad_id"],row["day"],row["campaign_id"],row["adset_id"],Json(row)) for row in metrics])
     counts = {kind:len(rows) for kind,rows in resources.items()}
-    counts["daily_ad_rows"] = len(metrics)
+    counts.update(daily_ad_rows=len(metrics), review_count=len(account.get("review", {})),
+                  start=str(first), end=str(end), placements=account.get("publisher_platform", {}).get("state"))
     cur.execute("insert into marketing_meta_ads_sync_runs(organization_id,account_id,status,counts) values(%s,%s,'succeeded',%s)",
                 (org,account_id,Json(counts)))
     return counts
@@ -81,6 +88,30 @@ def run_sync(org, days=90):
         raise MetaAdsError("Meta paid ads are not configured for this organization.")
     if not 1<=days<=365:
         raise MetaAdsError("Meta import lookback must be between 1 and 365 days.")
+    if config["account_id"] != policy.PRIMARY:
+        raise MetaAdsError("Expected the configured Okoo primary account.")
+    results = {}
+    for account_id in policy.ACCOUNTS:
+        try:
+            counts = sync_account(org, dict(config, account_id=account_id), days)
+            results[account_id] = dict(status="succeeded", counts=counts)
+        except SyncBusy:
+            results[account_id] = dict(status="busy")
+        except (MetaAdsError, psycopg2.Error) as exc:
+            results[account_id] = dict(status="failed", message=str(exc) if isinstance(exc, MetaAdsError) else "Database unavailable")
+    states = {r["status"] for r in results.values()}
+    if states == {"busy"}:
+        raise SyncBusy("Meta imports already running.")
+    if "succeeded" not in states:
+        raise MetaAdsError(" ".join(k+" "+v.get("message",v["status"]) for k,v in results.items()))
+    return {"accounts": results, "partial": states != {"succeeded"} or any(
+        r.get("counts", {}).get("placements") == "unavailable" for r in results.values())}
+
+
+def sync_account(org, config, days):
+    account_id = config["account_id"]
+    if account_id not in policy.ACCOUNTS:
+        raise MetaAdsError("Unauthorized Meta account.")
     try:
         with database() as cur:
             cur.execute("select pg_try_advisory_xact_lock(hashtextextended(%s,0)) as acquired", (f"meta-paid:{org}:{config['account_id']}",))
@@ -95,17 +126,29 @@ def run_sync(org, days=90):
                     raise MetaAdsError("Configured Meta ad account does not match the API response.")
                 end = datetime.now(ZoneInfo(identity["timezone_name"])).date()-timedelta(days=1)
                 first = end-timedelta(days=days-1)
-                account,resources,metrics = fetch(client,config,first,end)
                 cur.execute("select to_regclass('public.marketing_meta_platform_daily') as present")
                 platform_ready = bool(cur.fetchone().get("present"))
                 cur.execute("select data from marketing_meta_ads_accounts where organization_id=%s and account_id=%s",
                             (org, config["account_id"]))
                 previous = cur.fetchone() or {}
+                if not previous and account_id == policy.SECONDARY:
+                    # Cover launch even when the recurring refresh window is short.
+                    first = min(first, policy.LAUNCH)
+                account,resources,metrics = fetch(client,config,first,end)
+                resources, metrics, pending = policy.restrict(account_id, resources, metrics)
+                if account_id == policy.SECONDARY:
+                    account["name"] = policy.LABELS[account_id]
+                    account["review"] = pending
+                    if account.get("currency") != "CAD" or account.get("timezone_name") not in ("America/Toronto","Canada/Eastern","America/New_York"):
+                        raise MetaAdsError("Secondary account currency or timezone changed.")
+                    if not resources["ads"] and not metrics:
+                        raise MetaAdsError("No verified secondary advertisements visible. Retaining previous data.")
                 platform_state = (previous.get("data") or {}).get("publisher_platform", {})
                 platform_rows = None
                 if platform_ready:
                     try:
                         platform_rows = fetch_platforms(client, config, first, end)
+                        platform_rows = [r for r in platform_rows if policy.allowed(account_id, r)]
                         platform_state = {"state": "available", "start": str(first), "end": str(end),
                                           "last_successful_sync": datetime.now(timezone.utc).isoformat(),
                                           "error": None, "reconciliation": reconcile(metrics, platform_rows)}
@@ -125,47 +168,74 @@ def run_sync(org, days=90):
             return counts
     except SyncBusy:
         raise
-    except (MetaAdsError,httpx.HTTPError,KeyError,ValueError,TypeError,OverflowError) as exc:
+    except Exception as exc:
+        # This transaction has rolled back. Never leak request details or block the next account.
         message = str(exc) if isinstance(exc,MetaAdsError) else "Meta paid-ads request or response failed. Previous import retained."
         record_failure(org,config["account_id"],message)
         raise MetaAdsError(message) from None
 
 
-def report(org,start,end):
-    result = empty_report()
+def report(org, start, end, account_id=""):
+    wanted = policy.selected(account_id)
     config = configuration(org)
+    # Legacy single-account configurations provide only account_id.
+    if not account_id and config:
+        wanted = config.get("account_ids", policy.ACCOUNTS if config["account_id"] == policy.PRIMARY else (config["account_id"],))
+    result = dict(empty_report(), platform_daily=[], accounts=[], attribution_ads=[])
     with database() as cur:
-        cur.execute("select account_id,data,synced_from,synced_through,synced_at from marketing_meta_ads_accounts where organization_id=%s order by synced_at desc", (org,))
-        accounts = cur.fetchall()
-        account = next((row for row in accounts if not config or row["account_id"]==config["account_id"]),None)
-        if not account:
-            return result
-        account_id = account["account_id"]
-        result["account"] = account
-        result["coverage"] = account["synced_from"]<=start<=end<=account["synced_through"]
-        result["stale"] = datetime.now(timezone.utc)-account["synced_at"]>timedelta(hours=48)
-        cur.execute("select kind,resource_id,data,last_seen_at from marketing_meta_ads_resources where organization_id=%s and account_id=%s order by kind,resource_id",(org,account_id))
-        for row in cur.fetchall():
-            result[row["kind"]].append({**row["data"], "last_seen_at":row["last_seen_at"]})
-        cur.execute("select data from marketing_meta_ads_daily where organization_id=%s and account_id=%s and day between %s and %s order by day,ad_id",(org,account_id,start,end))
-        result["daily"] = [row["data"] for row in cur.fetchall()]
-        result["platform_status"] = account["data"].get("publisher_platform", {"state": "unavailable", "error": "No platform sync recorded"})
-        state = result["platform_status"]
-        result["platform_coverage"] = bool(state.get("start") and state.get("end") and state["start"] <= str(start) <= str(end) <= state["end"])
-        result["platform_daily"] = []
-        if result["platform_status"].get("last_successful_sync"):
-            cur.execute("select data from marketing_meta_platform_daily where organization_id=%s and account_id=%s and day between %s and %s order by day,ad_id,publisher_platform",
-                        (org, account_id, start, end))
-            result["platform_daily"] = [{**row["data"], "account_id": account_id,
-                                         "currency": account["data"].get("currency"), "timezone": account["data"].get("timezone_name"),
-                                         "api_version": account["data"].get("api_version"), "measurement_source": "Meta Ads publisher_platform"}
-                                        for row in cur.fetchall()]
-        result["platform_reconciliation"] = reconcile(result["daily"], result["platform_daily"])
+        cur.execute("set transaction isolation level repeatable read, read only", ())
+        cur.execute("select account_id,data,synced_from,synced_through,synced_at from marketing_meta_ads_accounts where organization_id=%s order by account_id", (org,))
+        for account in cur.fetchall():
+            aid = account["account_id"]
+            if aid not in wanted and aid not in policy.ACCOUNTS:
+                continue
+            cur.execute("select kind,resource_id,data,last_seen_at from marketing_meta_ads_resources where organization_id=%s and account_id=%s order by kind,resource_id",(org,aid))
+            for row in cur.fetchall():
+                kind = row["kind"]
+                item = dict(row["data"], account_id=aid, last_seen_at=row["last_seen_at"])
+                if aid == policy.SECONDARY and not policy.allowed(aid, item, kind):
+                    continue
+                if kind == "ads":
+                    result["attribution_ads"].append(item)
+                if aid in wanted:
+                    result[kind].append(item)
+            if aid not in wanted:
+                continue
+            result["accounts"].append(account)
+            info = account["data"]
+            args = (org,aid,start,end)
+            cur.execute("select data from marketing_meta_ads_daily where organization_id=%s and account_id=%s and day between %s and %s order by day,ad_id", args)
+            result["daily"].extend(dict(r["data"], account_id=aid) for r in cur.fetchall() if aid != policy.SECONDARY or policy.allowed(aid,r["data"]))
+            if info.get("publisher_platform", {}).get("last_successful_sync"):
+                cur.execute("select data from marketing_meta_platform_daily where organization_id=%s and account_id=%s and day between %s and %s order by day,ad_id,publisher_platform", args)
+                result["platform_daily"].extend(dict(r["data"], account_id=aid, currency=info.get("currency"),
+                    timezone=info.get("timezone_name"), api_version=info.get("api_version"),
+                    measurement_source="Meta Ads publisher_platform") for r in cur.fetchall() if aid != policy.SECONDARY or policy.allowed(aid,r["data"]))
+    accounts = result["accounts"]
+    if not accounts:
+        return result
+    missing = sorted(set(wanted) - {a["account_id"] for a in accounts})
+    result["missing_accounts"] = missing
+    first = max(a["synced_from"] for a in accounts)
+    last = min(a["synced_through"] for a in accounts)
+    stamp = min(a["synced_at"] for a in accounts)
+    states = [a["data"].get("publisher_platform", {}) for a in accounts]
+    available = not missing and all(s.get("state") == "available" for s in states)
+    state = dict(state="available" if available else "unavailable",
+                 start=max(s.get("start") or "" for s in states), end=min(s.get("end") or "" for s in states),
+                 last_successful_sync=min((s["last_successful_sync"] for s in states if s.get("last_successful_sync")), default=None))
+    result.update(coverage=not missing and first <= start <= end <= last,
+                  stale=datetime.now(timezone.utc)-stamp > timedelta(hours=48),
+                  platform_status=state, platform_coverage=available and bool(state["start"]) and state["start"]<=str(start)<=str(end)<=state["end"])
+    result["account"] = accounts[0] if len(wanted)==1 else dict(account_id="all", synced_from=first,
+        synced_through=last, synced_at=stamp, data=dict(name=policy.LABELS[""], currency="CAD",
+        timezone_name="America/Toronto",publisher_platform=state))
+    result["platform_reconciliation"] = reconcile(result["daily"], result["platform_daily"])
     # Insights can include inaccessible/deleted resources absent from metadata edges.
     for metric in result["daily"]:
         for kind,identifier,name in (("campaigns","campaign_id","campaign_name"),("adsets","adset_id","adset_name"),("ads","ad_id","ad_name")):
             if not any(row["id"]==metric[identifier] for row in result[kind]):
-                data = {"id":metric[identifier], "name":metric.get(name), "metadata_unavailable":True}
+                data = {"account_id":metric["account_id"], "id":metric[identifier], "name":metric.get(name), "metadata_unavailable":True}
                 if kind != "campaigns":
                     data["campaign_id"] = metric["campaign_id"]
                 if kind == "ads":

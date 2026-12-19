@@ -1,10 +1,30 @@
 # Connect Okoo paid Meta ads
 
+## Controlled account reporting · local implementation pending release
+
+The last verified production release is documented in [Unified reporting](UNIFIED_REPORTING.md). Production deployment and the first production backfill require separate approval. Keep the current Render token and primary account environment variable. No new schema or credentials are required.
+
+The reviewed inventory lives in [backend/meta_accounts.py](backend/meta_accounts.py). The scheduler and manual sync use the same two-account runner. Each import uses its own advisory lock, transaction, coverage dates and history. A partial run preserves successful accounts and returns a failure signal to the scheduler. Placements can fail independently. A successful ad refresh then retains prior placement observations and marks them unavailable for a complete breakdown.
+
+| Account | Import policy |
+| --- | --- |
+| 2966294073730346 | Existing primary account, all delivery |
+| 1684581933007896 | Exact reviewed ad, campaign and ad set combinations only |
+| 708474926577488 | Excluded from collection and reporting |
+
+The secondary account uses Canada/Eastern. Its first sync includes December 16, 2026 even with a short configured lookback. Both accounts end at yesterday in account time. The reader scans secondary discovery and delivery in memory. Only approved resources and performance are saved. Unverified IDs and review reasons appear under Data availability and synchronization. Review Page, Instagram, destination and campaign evidence before updating the allowlist. Never authorize a whole personal account on the basis of a name or URL.
+
+- Instagram promotion `120250533577790543` has verified source media `18153897481566287`. Preserve this source ahead of placement-specific effective IDs.
+- Website ad `120250533558890543` has a link creative. Both Facebook and Instagram delivered it. Use actual publisher breakdowns.
+- Use the unbroken daily rows once for Meta. Compare platform and account subtotals using unrounded amounts. Individual account filters only receive externally attributed outcomes with unambiguous account evidence. Overview store totals remain store-wide.
+- After approval, deploy the API, scheduler and frontend together. Check both account run records and coverage after the first refresh. Verify the December 16–18 secondary baseline of CAD 11.43, 1,481 impressions, 81 clicks, 75 link clicks, 60 landing page views and three messaging starts. Facebook contributed CAD 5.11 and Instagram CAD 6.32. September 20–December 18 reconciled locally to CAD 499.59 primary and CAD 511.02 combined.
+- Regression coverage lives in [tests/test_meta_multi.py](tests/test_meta_multi.py). Treat results from local replays separately from live deployment verification. Use an isolated migrated test database for repeat import and outage checks.
+
 ## Overview 3 purchase coverage
 
 [Overview](OVERVIEW.md) uses the website purchase action `offsite_conversion.fb_pixel_purchase`. Do not sum overlapping Meta purchase categories. When rows share one attribution setting but purchase reporting is incomplete, a positive reported subtotal appears as partial and CPA stays N/A. Missing counts do not establish zero. All Paid labels this subtotal separately. Shopify orders and Meta purchases use independent attribution and must never be added together.
 
-This integration reads ad account **2966294073730346** in the Shopify business portfolio. It imports all Meta placements in that ad account, including Instagram when used. Organic Facebook Page credentials and metrics remain separate. No Meta campaigns, budgets, permissions, or ads are modified.
+The primary integration reads all Meta placements in **2966294073730346**, including Instagram when used. Organic Facebook Page credentials and metrics remain separate. No Meta campaigns, budgets, permissions, or ads are modified.
 
 ## 1. Apply the migration
 
@@ -74,4 +94,4 @@ The connector excludes `DELETED` from the campaign, ad-set, and ad account-list 
 
 ## Unified report release
 
-The pending [unified reporting update](UNIFIED_REPORTING.md) extends the existing Meta Ads implementation. Apply the paid enquiry migration before enabling the new contact form. No change to the Meta import schedule or permissions is required. Campaign, ad set, ad and creative format rows are different groupings of the same delivery. Excel and CSV ZIP use the same report data.
+The unified reports are live on Meta Ads, Facebook Ads and Instagram Ads. The paid enquiry migration is already applied in production. See the [December 19 production verification](UNIFIED_REPORTING.md#production-verification) for verified placement totals, partial coverage and the Excel and ZIP checks. No change to the Meta import schedule or permissions is required. Campaign, ad set, ad and creative format rows are different groupings of the same delivery. Excel and CSV ZIP use the same report data.

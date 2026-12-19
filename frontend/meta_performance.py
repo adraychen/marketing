@@ -6,7 +6,7 @@ import json
 from zoneinfo import ZoneInfo
 
 import pandas as pd
-from frontend import reporting
+from frontend import reporting, meta_account_filter
 import streamlit as st
 
 from backend.meta_analysis import OBJECTIVES
@@ -26,7 +26,7 @@ LABELS = {
     "cpe":"Cost per engagement", "leads":"Leads", "cpl":"Cost per lead", "new_customers":"New customers",
     "newsletter":"Newsletter sign-ups", "registrations":"Registrations", "carts":"Website adds to cart",
     "checkouts":"Website checkouts started", "product_views":"Website content views",
-    "video":"Video views", "gross_margin":"Estimated margin before ad costs",
+    "messaging":"Messaging conversations started", "video":"Video views", "gross_margin":"Estimated margin before ad costs",
 }
 UNITS = {"ctr","link_ctr","engagement_rate"}
 MONEY = {"spend","cpm","cpc","link_cpc","website_purchase_value","meta_cpa","sales","shop_cpa","cpe","cpl","gross_margin"}
@@ -74,6 +74,7 @@ def export_rows(report, level):
                "source_windows":report["external"], "rates":"fractions", "data_version":report["version"]}
         if level=="Daily" and r["id"]!="Total" and scope["previous_start"]:
             row["previous_date"]=str(date.fromisoformat(scope["previous_start"])+(date.fromisoformat(r["id"])-date.fromisoformat(scope["start"])))
+        row["account_id"] = r.get("account_id") or scope["account_id"]
         row.update({k:r[k] for k in ("campaign_id","adset_id","ad_id","content_id","basis","status")})
         for period in ("current", "previous"):
             sample = r[period]
@@ -101,14 +102,14 @@ def export_csv(report,level):
 
 def performance_table(report, level, prefix):
     records = report["levels"][level] + report["levels"]["Total"]
-    heading = {"Daily":"Day", "Platforms":"Platform", "Campaigns":"Campaign", "Ad sets":"Ad set",
+    heading = {"Accounts":"Advertising account", "Daily":"Day", "Platforms":"Platform", "Campaigns":"Campaign", "Ad sets":"Ad set",
                "Ads and creative":"Ad", "Ad types":"Ad type","Creative formats":"Format"}[level]
     rows = []
     for r in records:
         sample = r["current"]
         row = {heading:r["label"], "Coverage":coverage(sample)}
         if level in ("Campaigns","Ad sets","Ads and creative"):
-            row.update({"Status":r["status"] or NA,"Ad type":", ".join(sample["types"]) or NA})
+            row.update({"Account ID":r.get("account_id") or NA,"Status":r["status"] or NA,"Ad type":", ".join(sample["types"]) or NA})
         row.update({name:shown(sample,k) for k,name in LABELS.items()})
         rows.append(row)
     key = f"{prefix}:{level}"
@@ -266,16 +267,21 @@ def analysis(base, report, filters, prefix, organic=False):
         st.caption(f"Generated with {result['model']} · {objective} · {level}")
 
 
-def availability(report, status, account, prefix):
+def availability(report, status, accounts, prefix):
     with st.expander("Data availability and synchronization"):
-        state = account["data"].get("publisher_platform", {})
-        st.write(f"Meta import {account['synced_from']} – {account['synced_through']} · Last successful sync {account['synced_at']}")
-        st.write(f"Placement import {state.get('start') or NA} – {state.get('end') or NA} · {state.get('state', NA)}")
+        for account in accounts:
+            st.write("Account " + account["account_id"])
+            latest = next((s for s in status.get("runs", []) if s["account_id"] == account["account_id"]), {})
+            if latest:
+                st.caption(f"Latest attempt {latest['finished_at']} · {latest['status']}")
+            if account["data"].get("review"):
+                st.write("Excluded pending review", account["data"]["review"])
+            state = account["data"].get("publisher_platform", {})
+            st.write(f"Meta import {account['synced_from']} – {account['synced_through']} · Last successful sync {account['synced_at']}")
+            st.write(f"Placement import {state.get('start') or NA} – {state.get('end') or NA} · {state.get('state', NA)}")
         for source,dates in report["external"].items():
             st.write(f"{source} · {dates[0]} – {dates[1]}")
-        if status.get("runs"):
-            latest = status["runs"][0]
-            st.caption(f"Latest attempt {latest['finished_at']} · {latest['status']}")
+
         st.caption("Meta reports by impression date. Shopify uses order creation dates and last non-direct click with last-visit fallback. GA4 paid sessions use campaign tags and cannot establish delivery placement. Ambiguous tags remain unallocated at finer levels.")
         st.caption("Link clicks use inline_link_clicks, separately from all clicks. Engagement rate uses post engagements divided by impressions. Ratios require compatible totals. Estimated margin excludes taxes and current variant costs, before ad and fulfillment costs.")
         if report["flagged"]:
@@ -300,21 +306,30 @@ def show(base, mode, placement=None):
     if not window:
         st.info("Choose both reporting dates.")
         return
+    window["account_id"] = meta_account_filter.choose(base, mode)
+    if window["account_id"] and not any(a["account_id"]==window["account_id"] for a in status["accounts"]):
+        st.info("No successful import for this account yet.")
+        return
     selected = window.copy()
     if window["start"] and st.radio("Performance basis",["Selected period","Lifetime delivery"], horizontal=True,key=prefix+":basis")=="Lifetime delivery":
         window["start"]=None
         if st.radio("Lifetime observation",["Through selected end date","Latest available"],horizontal=True,key=prefix+":cutoff")=="Latest available":
             window["end"]=str(datetime.now(ZoneInfo("America/Toronto")).date()-timedelta(days=1))
+    prefix += ":" + (window["account_id"] or "all")
     filters, report = filters_for(base, prefix, placement, window)
     slot = reporting.control(prefix)
-    account = next(a for a in status["accounts"] if a["account_id"]==report["scope"]["account_id"])
+    accounts = [a for a in status["accounts"] if not window["account_id"] or a["account_id"]==window["account_id"]]
+    if report.get("missing_accounts"):
+        st.warning("No successful import for " + ", ".join(report["missing_accounts"]))
     sample = report["levels"]["Total"][0]["current"]
     if not sample["complete"]:
         st.warning("Partial date coverage. Only stored observations are available.")
     if report["issues"]:
-        st.warning("Placement delivery differs from unbroken rows. Total uses unbroken delivery only.")
-    if status.get("runs") and status["runs"][0]["status"]=="failed":
-        st.warning("The latest synchronization failed. Showing retained observations.")
+        st.warning("Placement delivery differs from ad totals. Check reconciliation before comparing platforms.")
+    for account in accounts:
+        latest = next((s for s in status.get("runs", []) if s["account_id"] == account["account_id"]), {})
+        if latest.get("status") == "failed":
+            st.warning(f"Latest sync failed for {account['account_id']}. Showing retained observations.")
     st.subheader("Performance summary")
     cards(report)
     st.subheader("Platform performance")
@@ -329,11 +344,12 @@ def show(base, mode, placement=None):
     chart(report,prefix)
     links = paid_tools(base,report,prefix)
     analysis(base, report, filters, prefix)
-    availability(report, status, account, prefix)
+    availability(report, status, accounts, prefix)
     scope = dict(report["scope"], selected_dates=selected,source="Meta Ads, Shopify, GA4",version=report["version"])
     levels = {k:list(export_rows(report,k)) for k in (*LEVELS,"Daily")}
     totals = levels["Platforms"][-1]
-    sheets = {"Performance summary":[totals], **levels, "Daily placements":report["daily"],
+    sheets = {"Performance summary":[totals], "Account coverage": report.get("accounts", []),
+              "Ad delivery":report.get("delivery", []), **levels, "Daily placements":report["daily"],
               **{k+" settings":v for k,v in report["metadata"].items()},
               "Previous period":[{"Metric":v,"Current":totals[k],"Previous":totals[k+"_previous"],
                                   "Change":totals[k+"_change"],"Relative change":totals[k+"_change_pct"]} for k,v in LABELS.items()],

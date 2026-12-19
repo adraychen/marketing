@@ -148,7 +148,8 @@ def show_marketing_overview(base, mode, *, paid_only=False):
                "Google Ads dates follow each account's reporting time zone.")
     commerce_data = load_commerce(base, start, end)
     st.subheader("Paid advertising")
-    rows, meta_platform_rows, meta = paid_sources(base, mode, start, end)
+    from frontend.meta_account_filter import choose
+    rows, meta_platform_rows, meta = paid_sources(base, mode, start, end, account_id=choose(base,mode))
     show_paid_summary(rows, meta_platform_rows, budget=True)
     from frontend.organic_conversions import paid_evidence
     evidence = paid_evidence(meta, commerce_data, start, end)
@@ -158,7 +159,7 @@ def show_marketing_overview(base, mode, *, paid_only=False):
             table(evidence, download_name=f"paid-attribution-{start}-{end}.csv")
 
 
-def paid_sources(base, mode, start, end, *, overview=False):
+def paid_sources(base, mode, start, end, *, overview=False, account_id=""):
     """Use identical account totals and placement definitions on both pages."""
     prior_start, prior_end = previous_period(start, end)
     meta, meta_platform_rows = {}, None
@@ -169,12 +170,17 @@ def paid_sources(base, mode, start, end, *, overview=False):
     if not rows:
         rows.append({"Platform": "Google Ads", "Status": "No account connected"})
     try:
-        meta = load_meta_report(base,start,end)
-        meta_platform_rows = platform_summary(meta)
+        scope = {"account_id": account_id} if account_id else {}
+        meta = load_meta_report(base, start, end, **scope)
+        if any(issue.get("metric") in ("spend","impressions","clicks") or "metric" not in issue
+               for issue in meta.get("platform_reconciliation", [])):
+            st.warning("Meta placement rows do not reconcile. Showing combined Meta spend once.")
+        else:
+            meta_platform_rows = platform_summary(meta)
         if meta["account"]:
             account = meta["account"]
             metrics = meta_totals(meta)
-            prior = {} if overview else meta_totals(load_meta_report(base, prior_start, prior_end))
+            prior = {} if overview else meta_totals(load_meta_report(base, prior_start, prior_end, **scope))
             rows.append({"Platform":"Meta Ads", "Account":account["data"]["name"],
                          "Currency":account["data"]["currency"],
                          "Status":"Stale import" if meta["stale"] else "Imported" if meta["coverage"] else "Partial coverage",

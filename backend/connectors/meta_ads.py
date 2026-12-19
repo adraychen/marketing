@@ -75,6 +75,9 @@ def configuration(org):
         return None
     if not re.fullmatch(r"[0-9]+", account) or not re.fullmatch(r"v[0-9]+[.][0-9]+", version):
         raise MetaAdsError("Check META_ADS_ACCOUNT_ID and META_ADS_API_VERSION.")
+    from backend.meta_accounts import ACCOUNTS, PRIMARY
+    if account != PRIMARY:
+        raise MetaAdsError("META_ADS_ACCOUNT_ID must be the authorized Okoo primary account.")
     expiry = os.getenv("META_ADS_TOKEN_EXPIRES_AT", "").strip()
     if expiry:
         try:
@@ -84,7 +87,7 @@ def configuration(org):
             expiry = parsed.astimezone(timezone.utc).isoformat()
         except ValueError:
             raise MetaAdsError("META_ADS_TOKEN_EXPIRES_AT must be an ISO timestamp with timezone, or blank.") from None
-    return {"account_id": account, "token": token, "version": version, "token_expires_at": expiry or None}
+    return {"account_id": account, "account_ids": ACCOUNTS, "token": token, "version": version, "token_expires_at": expiry or None}
 
 
 class Reader:

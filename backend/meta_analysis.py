@@ -16,6 +16,7 @@ SECTIONS = ("Executive summary", "Key findings", "Comparative analysis", "Conver
             "Recommended actions", "Data limitations and confidence")
 INSTRUCTIONS = """Advise Okoo, a Canadian Citizen watch merchant. Write six concise Markdown sections in the
 given order. Address the chosen evaluation objective first, separately from configured objectives.
+Messaging conversations are platform actions, separate from verified enquiries and purchases.
 Use the provided aliases. Treat inputs as observations only. Quote only supplied numbers, never fill nulls,
 derive ratios, add Shopify to Meta, or infer customer journeys. Rates are fractions. Separate observations
 from hypotheses. Do not rank different objectives, attribution settings, incomplete periods or partial
@@ -32,7 +33,7 @@ def evidence(report, level, objective):
         raise ValueError("Select a valid comparison level and objective.")
     scope = report["scope"]
     keys = list(dict.fromkeys(("spend", *OBJECTIVES[objective], "impressions", "inline_link_clicks",
-                               "landing", "website_purchases", "orders", "sales")))
+                               "landing", "messaging", "website_purchases", "orders", "sales")))
     labels = {}
 
     def item(row, alias):

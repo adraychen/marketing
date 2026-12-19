@@ -11,8 +11,8 @@ from frontend.views import number, table
 from backend.meta_platforms import NOTE as PLATFORM_NOTE, METRICS as PLATFORM_METRICS, reconcile
 
 
-def load_report(base,start,end):
-    return call(f"{base}/meta-ads/report",params={"start":str(start),"end":str(end)})
+def load_report(base,start,end,account_id=""):
+    return call(f"{base}/meta-ads/report",params={"start":str(start),"end":str(end),"account_id":account_id})
 
 
 def campaign_option_label(row):
@@ -52,7 +52,7 @@ def totals(data):
     for key in ("spend","impressions","clicks","inline_link_clicks"):
         values = [row.get(key) for row in rows]
         result[key] = (sum(values) if values and all(value is not None for value in values)
-                       else 0 if not rows and data["coverage"] and key in ("spend","impressions","clicks","inline_link_clicks") else None)
+                       else 0 if not rows and data["coverage"] else None)
     result["ctr"] = ratio(result["clicks"],result["impressions"])
     result["cpc"] = ratio(result["spend"],result["clicks"])
     result.update(purchase_totals(rows, result['spend'], data['coverage']))
@@ -63,7 +63,7 @@ def campaigns(data):
     grouped = defaultdict(list)
     for row in data["daily"]:
         grouped[row["campaign_id"]].append(row)
-    return [{"campaign_id":row["id"],"campaign":row.get("name"),"status":row.get("effective_status"),
+    return [{"account_id":row.get("account_id"),"campaign_id":row["id"],"campaign":row.get("name"),"status":row.get("effective_status"),
              **totals({**data,"daily":grouped[row["id"]]})} for row in data["campaigns"]]
 
 
@@ -115,6 +115,9 @@ def add_meta_report(report,base,start,end,campaign_ids,data=None,include_ai=Fals
         report.note("Meta paid import does not fully cover these dates. Reported rows are partial, not complete totals.")
     if data["stale"]:
         report.note("Meta paid import is over 48 hours old.")
+    if data.get("accounts"):
+        report.table("Meta account coverage", [dict(account_id=a["account_id"], start=a["synced_from"],
+                      end=a["synced_through"], refreshed=a["synced_at"]) for a in data["accounts"]])
     report.table("Meta paid overview",[totals(data)])
     from frontend.reports import paid_dashboard_row
     report.table("Meta Ads dashboard metrics", [{**paid_dashboard_row("Meta Ads", totals(data), "website_purchases",
@@ -155,8 +158,12 @@ def sync_panel(base,mode,role):
             try:
                 with st.spinner("Importing Meta paid performance..."):
                     result = call(f"{base}/meta-ads/sync","POST",timeout=600)
-                st.success("Meta paid synchronization completed.")
-                table([{"Data":key,"Records":value} for key,value in result["counts"].items()])
+                counts = result["counts"]
+                if counts.get("partial"):
+                    st.warning("Some accounts did not refresh. Check sync history.")
+                else:
+                    st.success("Meta paid synchronization completed.")
+                table([dict(account_id=k, **v) for k,v in counts.get("accounts", {}).items()])
                 status = call(f"{base}/meta-ads/status")
             except APIError as exc:
                 st.error(str(exc))

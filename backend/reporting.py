@@ -61,7 +61,7 @@ def linked_posts(org, report):
         views,observed = values.get(FB_VIEW if post["source"]=="facebook" else "views",(None,None))
         combined,stamp = values.get("post_media_view",(None,None))
         paid = row["current"]["values"]
-        pairs.append({"Platform":post["source"].title(),"Platform ID":post["external_id"],"Ad ID":row["id"],
+        pairs.append({"Account ID":row.get("account_id"), "Platform":post["source"].title(),"Platform ID":post["external_id"],"Ad ID":row["id"],
                       "Type":", ".join(row["current"]["types"]),"Evidence":row["basis"],
                       "Organic lifetime views":views,"Organic observed":str(observed) if observed else None,
                       "Combined lifetime views":combined,"Combined observed":str(stamp) if stamp else None,

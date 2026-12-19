@@ -167,7 +167,10 @@ def show(base, mode):
     if not dates:
         return
     start, end = dates
-    params = {"end": str(end)}
+    from frontend.meta_account_filter import choose
+    params = {"end": str(end), "account_id": choose(base, mode)}
+    if params["account_id"]:
+        st.caption("The account filter applies to Meta spend and delivery. Store sales and channel attribution cover the entire store.")
     if start:
         params["start"] = str(start)
     try:

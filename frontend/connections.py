@@ -23,6 +23,8 @@ def fetch(base):
         success = next((r.get('finished_at') for r in history if r.get('status') == 'succeeded'), None)
         counts = latest.get('counts') or {'Imported records': latest.get('records')}
         for data, count in counts.items():
+            if data in ("start", "end", "placements") and platform == "Meta Paid Ads":
+                continue
             rows.append({'Platform': platform, 'Account': account, 'Data': pretty(data),
                          'Result': ('Succeeded · count unavailable' if latest.get('status') == 'succeeded' and count is None
                                     else sync_result(latest.get('status'), count, latest.get('message') or latest.get('error'))),
@@ -46,7 +48,16 @@ def fetch(base):
         if not ready:
             rows.append({'Platform': platform, 'Result': 'Setup required',
                          'Details': 'Check connection, authorization and database migrations.'})
-        runs(platform, status.get('runs', []))
+        if slug == "meta-ads" and status.get("account_ids"):
+            for account_id in status["account_ids"]:
+                history = [s for s in status.get("runs", []) if s["account_id"] == account_id]
+                runs(platform, history, account_id)
+                counts = history[0].get("counts") if history else {}
+                if counts and counts.get("placements"):
+                    rows.append({"Platform":platform, "Account":account_id, "Data":"Placements",
+                                 "Result":counts["placements"], "Details":f"{counts['start']} – {counts['end']}"})
+        else:
+            runs(platform, status.get('runs', []))
         if status.get('token_expiring'):
             rows.append({'Platform': platform, 'Result': 'Token renewal needed',
                          'Details': status.get('token_expires_at') or 'Check token expiry on the API service.'})

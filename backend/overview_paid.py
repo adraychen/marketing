@@ -3,6 +3,7 @@ from collections import defaultdict
 from datetime import date
 from math import fsum
 
+from backend import meta_accounts as policy
 from backend.metrics import ratio
 from backend.organic_scope import measurement
 
@@ -12,7 +13,7 @@ FACEBOOK, INSTAGRAM, OTHER = "Facebook Ads", "Instagram Ads", "Other Meta placem
 PLACEMENTS = {"facebook": FACEBOOK, "instagram": INSTAGRAM}
 
 
-def accounts(cur, org, start, end):
+def accounts(cur, org, start, end, account_id=""):
     cur.execute("""select a.id,a.data,a.synced_from,a.synced_through
                    from marketing_ad_accounts a where a.organization_id=%s""", (org,))
     for account in cur.fetchall():
@@ -41,18 +42,21 @@ def accounts(cur, org, start, end):
 
     cur.execute("""select account_id,data,synced_from,synced_through,synced_at
                    from marketing_meta_ads_accounts where organization_id=%s""", (org,))
-    for account in cur.fetchall():
+    wanted = policy.selected(account_id)
+    stored = [a for a in cur.fetchall() if a["account_id"] in wanted]
+    for account in stored:
+        aid = account["account_id"]
         args = (org, account["account_id"], start, end)
         info = account["data"]
         cur.execute("""select day,ad_id,data from marketing_meta_ads_daily where organization_id=%s
                        and account_id=%s and day between %s and %s""", args)
         rows = [dict(r["data"], day=r["day"], ad_id=r["ad_id"],
-                     conversions=r["data"].get("website_purchases")) for r in cur.fetchall()]
+                     conversions=r["data"].get("website_purchases"), account_id=aid) for r in cur.fetchall() if policy.allowed(aid,r["data"])]
         cur.execute("""select day,ad_id,publisher_platform,data from marketing_meta_platform_daily
                        where organization_id=%s and account_id=%s and day between %s and %s""", args)
         parts = [dict(r["data"], day=r["day"], ad_id=r["ad_id"], publisher_platform=r["publisher_platform"],
-                      conversions=r["data"].get("website_purchases")) for r in cur.fetchall()]
-        yield dict(platform=META, rows=rows, currency=info.get("currency"), zone=info.get("timezone_name"),
+                      conversions=r["data"].get("website_purchases"), account_id=aid) for r in cur.fetchall() if policy.allowed(aid,r["data"])]
+        yield dict(platform=META, account_id=aid, missing_account=len(stored)<len(wanted), rows=rows, currency=info.get("currency"), zone=info.get("timezone_name"),
                    first=account["synced_from"], last=account["synced_through"], synced=account["synced_at"],
                    parts=parts, placement_state=info.get("publisher_platform", {}))
 
@@ -132,6 +136,9 @@ def performance(accounts, days):
                 complete = False
             if name == REDDIT and not set(map(str, days)).issubset(a.get("coverage_days") or []):
                 complete = False
+            if a.get("missing_account"):
+                complete = False
+                notes.append("A selected Meta account has no successful import.")
             if name == META and a["rows"]:
                 split &= reconciled(a["rows"], a["parts"], a["placement_state"])
                 parts.extend(a["parts"])

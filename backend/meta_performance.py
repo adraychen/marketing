@@ -9,16 +9,17 @@ from urllib.parse import parse_qs
 
 from pydantic import BaseModel, Field
 
-from backend import meta_ads
+from backend import meta_ads, meta_accounts as policy
 from backend.metrics import previous_period, ratio
 from backend.order_attribution import classify
 from backend.organic_scope import REPORT_ZONE, measurement
 from backend.repositories import database
 
 TYPES = ("Conventional ads", "Boosted posts", "Unclassified ads")
-LEVELS = ("Platforms", "Campaigns", "Ad sets", "Ads and creative", "Ad types", "Creative formats")
-KEYS = dict(zip(LEVELS, ("publisher_platform", "campaign_id", "adset_id", "ad_id", "kind", "creative_format")))
+LEVELS = ("Platforms", "Campaigns", "Ad sets", "Ads and creative", "Ad types", "Creative formats", "Accounts")
+KEYS = dict(zip(LEVELS, ("publisher_platform", "campaign_id", "adset_id", "ad_id", "kind", "creative_format", "account_id")))
 ACTIONS = {
+    "messaging": "onsite_conversion.messaging_conversation_started_7d",
     "landing": "landing_page_view", "reactions": "post_reaction", "comments": "comment",
     "shares": "post", "saves": "onsite_conversion.post_save", "engagement": "post_engagement",
     "profile": "profile_visit", "leads": "lead", "registrations": "offsite_conversion.fb_pixel_complete_registration",
@@ -41,6 +42,7 @@ METRICS = (*BASE, "reach", "frequency", *ACTIONS, *EXTERNAL, *RATES)
 class Filters(BaseModel):
     start: date | None = None
     end: date
+    account_id: Literal["", policy.PRIMARY, policy.SECONDARY] = ""
     platform: str = Field(default="", max_length=80)
     adsets: list[str] = Field(default_factory=list, max_length=1000)
     ads: list[str] = Field(default_factory=list, max_length=1000)
@@ -144,9 +146,9 @@ def identify(tags, ads, index):
         ids = {tags["term"]}
     matches = [ads[i] for i in ids]
     result = {}
-    for field, name in (("id", "ad_id"), ("adset_id", "adset_id"), ("campaign_id", "campaign_id"), ("kind", "kind"), ("creative_format", "creative_format")):
+    for field, name in (("account_id", "account_id"), ("id", "ad_id"), ("adset_id", "adset_id"), ("campaign_id", "campaign_id"), ("kind", "kind"), ("creative_format", "creative_format")):
         options = {m.get(field) for m in matches}
-        if len(options) == 1:
+        if len(options) == 1 and None not in options:
             result[name] = options.pop()
     return result
 
@@ -233,7 +235,7 @@ def margin(order, variants):
 
 
 def matches(row, filters):
-    return (not filters.campaigns or row.get("campaign_id") in filters.campaigns) and (
+    return (not filters.account_id or row.get("account_id") == filters.account_id) and (not filters.campaigns or row.get("campaign_id") in filters.campaigns) and (
         not filters.kind or row.get("kind") == filters.kind) and (
         not filters.ads or row.get("ad_id") in filters.ads) and (
         not filters.adsets or row.get("adset_id") in filters.adsets)
@@ -251,8 +253,8 @@ def period(data, sources, filters, start, end):
     first, last = str(start), str(end)
     account = data["account"]
     state = data.get("platform_status") or {}
-    complete = str(account["synced_from"]) <= first <= last <= str(account["synced_through"])
-    split_ok = bool(state.get("start") and state.get("end") and state["start"] <= first <= last <= state["end"])
+    complete = not data.get("missing_accounts") and str(account["synced_from"]) <= first <= last <= str(account["synced_through"])
+    split_ok = bool(state.get("state") != "unavailable" and state.get("start") and state.get("end") and state["start"] <= first <= last <= state["end"])
     events, coverage = sources
     in_period = [r for r in events if first <= r["day"] <= last]
     outcomes = [r for r in in_period if matches(r, filters) and (
@@ -263,7 +265,7 @@ def period(data, sources, filters, start, end):
         scoped[key] = bool(c and c["start_day"] <= start <= end <= c["end_day"] and
                            all(matches(e, filters) or (not filters.campaigns or e.get("campaign_id"))
                                and (not filters.ads or e.get("ad_id")) and (not filters.adsets or e.get("adset_id"))
-                               and (not filters.kind or e.get("kind")) for e in in_period if key in e))
+                               and (not filters.account_id or e.get("account_id")) and (not filters.kind or e.get("kind")) for e in in_period if key in e))
 
     def select(field):
         return [r for r in data[field] if first <= r["day"] <= last and matches(r, filters)
@@ -285,6 +287,13 @@ def period(data, sources, filters, start, end):
             if level == "Platforms" and not entries and identifier not in ("facebook", "instagram"):
                 continue
             ok = complete and (level != "Platforms" or split_ok)
+            if level == "Accounts":
+                source = next((a for a in data.get("accounts", []) if a["account_id"] == identifier), None)
+                if source:
+                    ok = str(source["synced_from"]) <= first <= last <= str(source["synced_through"])
+                    if filters.platform:
+                        placement = source["data"].get("publisher_platform", {})
+                        ok = ok and placement.get("state") == "available" and placement.get("start","") <= first <= last <= placement.get("end","")
             ext = {k: valid and (not key or all(r.get(key) for r in outcomes if k in r))
                    for k, valid in scoped.items()}
             if level == "Platforms":
@@ -325,15 +334,22 @@ def build(data, sources, filters, start):
             info.update(kind=TYPES[1] if linked else TYPES[2],
                         basis="Campaign boost matches creative" if linked else "Boost target not matched to ad",
                         content_id=boosted if linked else info["content_id"])
+        if ad.get("account_id") == policy.SECONDARY and ad["id"] == policy.INSTAGRAM_BOOST:
+            source = (ad.get("creative") or {}).get("source_instagram_media_id")
+            info.update(kind=TYPES[1], basis="Verified Instagram post promotion in Ads Manager",
+                        content_id=source or info["content_id"])
         ads[ad["id"]] = {**ad, **info}
-    tags = tag_index(ads.values())
-    events = [{**identify(r["tags"], ads, tags), **{k:v for k,v in r.items() if k != "tags"}} for r in events]
+    # Resolve tags across both accounts before filtering, so shared UTMs stay ambiguous.
+    universe = {a["id"]:a for a in data.get("attribution_ads", [])}
+    universe.update(ads)
+    tags = tag_index(universe.values())
+    events = [{**identify(r["tags"], universe, tags), **{k:v for k,v in r.items() if k != "tags"}} for r in events]
     prepared = dict(data)
     for field in ("daily", "platform_daily"):
         prepared[field] = []
         seen = set()
         for row in data.get(field, []):
-            key = (row["day"], row["ad_id"], row.get("publisher_platform"))
+            key = (row.get("account_id"), row["day"], row["ad_id"], row.get("publisher_platform"))
             if key in seen:
                 raise ValueError("Duplicate delivery grain in saved Meta data.")
             seen.add(key)
@@ -365,7 +381,9 @@ def build(data, sources, filters, start):
             delta, pct = change(now, prior)
             item = lookup.get(level, {}).get(key, {})
             label = item.get("name") or (key.replace("_"," ").title() if level == "Platforms" else key)
-            records.append(dict(id=key, label=label, current=now, previous=prior, absolute=delta, percent=pct,
+            if level == "Accounts":
+                label = policy.LABELS.get(key, key)
+            records.append(dict(id=key, label=label, account_id=key if level=="Accounts" else item.get("account_id"), current=now, previous=prior, absolute=delta, percent=pct,
                                 campaign_id=key if level == "Campaigns" else item.get("campaign_id"),
                                 adset_id=key if level == "Ad sets" else item.get("adset_id"),
                                 ad_id=key if level == "Ads and creative" else None,
@@ -387,20 +405,30 @@ def build(data, sources, filters, start):
         days = group(deliveries, "day")
         for day, entries in sorted(days.items()):
             daily.append(dict(day=day, platform=name, **aggregate(entries, True)["values"]))
-    flagged = [dict(day=r["day"], ad_id=r["ad_id"], platform=r["publisher_platform"],
+    flagged = [dict(account_id=r.get("account_id"), day=r["day"], ad_id=r["ad_id"], platform=r["publisher_platform"],
                     clicks=r["clicks"], inline_link_clicks=r["inline_link_clicks"])
                for r in parts if measurement(r.get("clicks")) and measurement(r.get("inline_link_clicks"))
                and r["inline_link_clicks"] > r["clicks"]]
     from backend.meta_platforms import reconcile
-    issues = reconcile(rows, parts) if not filters.platform else []
+    # Compare like-for-like ad days before selecting one publisher.
+    unsplit = [r for r in prepared["daily"] if str(start)<=r["day"]<=str(end) and matches(r,filters)]
+    issues = reconcile(unsplit, [r for r in all_parts if matches(r,filters)])
     scope = dict(start=str(start), end=str(end), previous_start=str(before) if filters.start else None, previous_end=str(until) if filters.start else None,
                  ad_filter=sorted(filters.ads), adset_filter=sorted(filters.adsets),
                  reporting_basis="Delivery dates" if filters.start else "Lifetime delivery through "+str(end),
                  timezone="America/Toronto", currency=account["data"]["currency"], account_id=account["account_id"],
                  platform=filters.platform or "All Meta placements", campaign_filter=sorted(filters.campaigns),
                  ad_type=filters.kind or "All paid ads", synced_at=str(account["synced_at"]))
-    payload = dict(scope=scope, levels=levels, metadata=metadata, platforms=options,
-                   campaigns=[dict(id=c["id"], name=c.get("name"), status=c.get("effective_status") or c.get("status"))
+    account_dates = [dict(account_id=a["account_id"], start=str(a["synced_from"]),
+                          end=str(a["synced_through"]), synced_at=str(a["synced_at"]),
+                          placements=a["data"].get("publisher_platform",{}).get("state"))
+                     for a in data.get("accounts", [])]
+    detail = [dict(account_id=r.get("account_id"), day=r["day"], ad_id=r["ad_id"],
+                   campaign_id=r["campaign_id"], adset_id=r.get("adset_id"),
+                   platform=r.get("publisher_platform") or "All placements", ad_type=r["kind"],
+                   **{k:r.get(k) for k in (*BASE,*ACTIONS)}) for r in rows]
+    payload = dict(scope=scope, delivery=detail, accounts=account_dates, missing_accounts=data.get("missing_accounts", []), levels=levels, metadata=metadata, platforms=options,
+                   campaigns=[dict(id=c["id"], account_id=c.get("account_id"), name=c.get("name"), status=c.get("effective_status") or c.get("status"))
                               for c in campaigns.values()], daily=daily, flagged=flagged, issues=issues,
                    external={k:[str(v["start_day"]),str(v["end_day"])] for k,v in coverage.items()})
     payload["version"] = sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
@@ -415,17 +443,17 @@ def report(org, filters):
         with database() as cur:
             cur.execute("""select least(min(synced_from),min(day)) as first from marketing_meta_ads_accounts
                           left join marketing_meta_ads_daily using(organization_id,account_id)
-                          where organization_id=%s""", (org,))
+                          where organization_id=%s and account_id=any(%s)""", (org,list(policy.selected(filters.account_id))))
             start = cur.fetchone()["first"] or filters.end
     if start < date(2000, 1, 1) or start > filters.end:
         raise ValueError("Select dates within the available reporting history.")
     first = previous_period(start, filters.end)[0] if filters.start else start
-    data = meta_ads.report(org, first, filters.end)
+    data = meta_ads.report(org, first, filters.end, filters.account_id)
     if not data["account"]:
         raise ValueError("No stored Meta import.")
-    if data["account"]["data"].get("timezone_name") not in ("America/Toronto", "America/New_York"):
+    if any(a["data"].get("timezone_name") not in ("America/Toronto", "America/New_York", "Canada/Eastern") for a in data.get("accounts",[data["account"]])):
         raise ValueError("Account-day totals cannot be safely rebucketed to Toronto dates.")
-    if data["account"]["data"].get("currency") != "CAD":
+    if any(a["data"].get("currency") != "CAD" for a in data.get("accounts",[data["account"]])):
         raise ValueError("This report requires a CAD ad account.")
     from backend.reporting import linked_posts
     result = build(data, fetch_sources(org, first, filters.end), filters, start)

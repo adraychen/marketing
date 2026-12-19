@@ -3,7 +3,7 @@ from datetime import date
 from collections import defaultdict
 from backend.connectors.meta_ads import Reader, MetaAdsError, insight_params, normalize_metric, action_value
 
-METRICS = ("spend", "impressions", "inline_link_clicks", "landing_page_views", "website_purchases", "website_purchase_value")
+METRICS = ("spend", "clicks", "impressions", "inline_link_clicks", "landing_page_views", "website_purchases", "website_purchase_value")
 NOTE = ("Meta daily ad/publisher-platform observations; account time zone, unified ad-set attribution, "
         "impression-time reporting. Reach is unique only within each returned row and is never summed. "
         "These rows are a breakdown of delivery, not additional purchases. Campaign totals continue to use "
@@ -34,14 +34,14 @@ def reconcile(unbroken, platforms):
     """Flag disagreements; never substitute one grain for another."""
     grouped = defaultdict(list)
     for row in platforms:
-        grouped[row["ad_id"], row["day"]].append(row)
+        grouped[row.get("account_id"), row["ad_id"], row["day"]].append(row)
     issues = []
     for row in unbroken:
         if not row.get("ad_id") or not row.get("day"):
             continue
-        children = grouped.pop((row["ad_id"], row["day"]), [])
+        children = grouped.pop((row.get("account_id"), row["ad_id"], row["day"]), [])
         if not children:
-            issues.append({"ad_id": row["ad_id"], "day": row["day"], "issue": "No platform rows returned"})
+            issues.append({"account_id": row.get("account_id"), "ad_id": row["ad_id"], "day": row["day"], "issue": "No platform rows returned"})
             continue
         for metric in METRICS:
             values = [r.get(metric) for r in children]
@@ -49,11 +49,11 @@ def reconcile(unbroken, platforms):
                 continue
             total = sum(values)
             if abs(total - row[metric]) > 0.011:
-                issues.append({"ad_id": row["ad_id"], "day": row["day"], "metric": metric,
+                issues.append({"account_id": row.get("account_id"), "ad_id": row["ad_id"], "day": row["day"], "metric": metric,
                                "unbroken_value": row[metric], "platform_sum": total,
                                "issue": "Breakdown disagreement; review attribution settings, API revision and reporting completeness"})
         if any(c.get("attribution_setting") != row.get("attribution_setting") for c in children):
-            issues.append({"ad_id": row["ad_id"], "day": row["day"], "issue": "Attribution settings differ"})
-    for ad, day in grouped:
-        issues.append({"ad_id": ad, "day": day, "issue": "Platform rows have no unbroken counterpart"})
+            issues.append({"account_id": row.get("account_id"), "ad_id": row["ad_id"], "day": row["day"], "issue": "Attribution settings differ"})
+    for account, ad, day in grouped:
+        issues.append({"account_id": account, "ad_id": ad, "day": day, "issue": "Platform rows have no unbroken counterpart"})
     return issues

@@ -137,8 +137,11 @@ def record(org, entry, identifier=None, contact=None):
     values["conversation"] = entry.conversation.casefold()
     with database() as cur:
         if contact and contact.traffic_source == "Paid":
+            from backend import meta_accounts
             cur.execute("""select distinct data->>'campaign_id' as campaign from marketing_meta_ads_resources
-                           where organization_id=%s and kind='ads' and resource_id=%s""",(org,contact.ad))
+                           where organization_id=%s and kind='ads' and resource_id=%s
+                           and (account_id=%s or (account_id=%s and resource_id=any(%s)))""",
+                        (org,contact.ad,meta_accounts.PRIMARY,meta_accounts.SECONDARY,list(meta_accounts.APPROVED)))
             matches = cur.fetchall()
             if len(matches)!=1 or not matches[0]["campaign"]:
                 raise HTTPException(422,"Choose a saved ad with a known campaign.")

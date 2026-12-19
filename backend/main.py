@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from backend import meta_performance, meta_analysis
+from backend import meta_performance, meta_analysis, meta_accounts
 from backend import commerce, content_repository, demo, facebook_analytics, meta_ads, repositories as repo
 from backend.auth import Login, Refresh, current_user, session
 from backend.config import MODE
@@ -73,14 +73,16 @@ def member(org: str, user=Depends(current_user)):
 
 
 @app.get("/orgs/{org}/overview")
-def business_overview(org: str, end: date, start: date | None = None, _member=Depends(member)):
+def business_overview(org: str, end: date, start: date | None = None, _member=Depends(member), account_id: str=""):
+    if account_id not in meta_accounts.LABELS:
+        raise HTTPException(422,"Unknown Meta account.")
     from backend import overview
     today = datetime.now(ZoneInfo("America/Toronto")).date()
     if not date(1900, 1, 1) <= (start or end) <= end < today:
         raise HTTPException(422, "Choose an ordered reporting period.")
     if MODE == "demo":
         return overview.demo_report(start, end)
-    return overview.report(org, start, end)
+    return overview.report(org, start, end, account_id)
 
 
 @app.get("/orgs/{org}/commerce")
@@ -306,13 +308,17 @@ def meta_ads_status(org: str, _member=Depends(member)):
 
 
 @app.get("/orgs/{org}/meta-ads/report")
-def meta_ads_report(org: str, start: date, end: date, _member=Depends(member)):
+def meta_ads_report(org: str, start: date, end: date, _member=Depends(member), account_id: str=""):
+    if account_id not in meta_accounts.LABELS:
+        raise HTTPException(422,"Unknown Meta account.")
     if start>end or end-start>timedelta(days=365):
         raise HTTPException(422,"Choose a valid Meta date range of up to 366 days.")
     if MODE == "demo":
         return meta_ads.empty_report()
     try:
-        return meta_ads.report(org,start,end)
+        result = meta_ads.report(org,start,end,account_id)
+        result.pop("attribution_ads", None)
+        return result
     except UndefinedTable:
         raise HTTPException(503,"Apply 20261111000200_meta_paid_ads.sql before importing Meta paid ads.") from None
     except MetaAdsError as exc:
@@ -371,7 +377,8 @@ def meta_ads_sync(org: str, membership=Depends(member)):
         raise HTTPException(403,"An organization admin must synchronize Meta paid ads.")
     try:
         days = int(os.getenv("META_ADS_LOOKBACK_DAYS","90"))
-        return {"counts":meta_ads.run_sync(org,days)}
+        counts = meta_ads.run_sync(org,days)
+        return {"counts":counts, "status":"Partial" if counts["partial"] else "Completed"}
     except meta_ads.SyncBusy:
         raise HTTPException(409,"A Meta paid-ads sync is already running.") from None
     except UndefinedTable:

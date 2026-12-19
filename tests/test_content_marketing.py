@@ -269,9 +269,12 @@ def test_content_schema_pilot_associations_and_isolation(monkeypatch):
             assert details["links"][0]["utm"] == repo.PILOT_UTM
             assert [row["metrics"]["clicks"] for row in details["daily"]] == [7]
             post_id = next(item["id"] for item in catalog["items"] if item["source"] == "facebook")
+            # details() buckets snapshots by their actual Toronto capture date.
+            cur.execute("select (clock_timestamp() at time zone 'America/Toronto')::date as today")
+            captured = cur.fetchone()["today"]
             for views in (0, 0, 2):
-                repo.write_snapshot(cur, org, post_id, DAY, "v26.0", {"post_media_view": views})
-            assert [row["metrics"]["post_media_view"] for row in repo.details(org, post_id, DAY, DAY)["snapshots"]] == [0, 2]
+                repo.write_snapshot(cur, org, post_id, captured, "v26.0", {"post_media_view": views})
+            assert [row["metrics"]["post_media_view"] for row in repo.details(org, post_id, captured, captured)["snapshots"]] == [0, 2]
             assert repo.details(org, post_id, DAY, DAY)["tagged_landing"] == []
             unique_url = TAGGED + "&utm_content=reel_one"
             post["data"]["links"] = [unique_url]

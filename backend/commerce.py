@@ -235,11 +235,13 @@ def ad_destinations(cur, org):
     cur.execute("select to_regclass('marketing_meta_ads_resources') as resources")
     if cur.fetchone()["resources"]:
         from backend.campaign_evaluation import destinations
-        cur.execute("""select kind, data from marketing_meta_ads_resources
+        from backend import meta_accounts
+        cur.execute("""select account_id, kind, data from marketing_meta_ads_resources
                        where organization_id=%s and kind in ('ads','adsets','campaigns')""", (org,))
         resources = {"ads": [], "adsets": [], "campaigns": []}
         for resource in cur.fetchall():
-            resources[resource["kind"]].append(resource["data"])
+            if resource["account_id"] in meta_accounts.ACCOUNTS and meta_accounts.allowed(resource["account_id"], resource["data"], resource["kind"]):
+                resources[resource["kind"]].append(resource["data"])
         ad_links = destinations(resources, [], "")
     return ad_links
 

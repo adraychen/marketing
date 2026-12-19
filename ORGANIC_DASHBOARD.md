@@ -1,5 +1,7 @@
 # Organic Marketing
 
+See the [December 19 production verification](UNIFIED_REPORTING.md#production-verification) for the current page, source files and verified exports. The September 20–December 18 live window had 30 content items. The earlier 28-item sample used a different window. Use the reporting basis and cutoff in the exported Report scope sheet when comparing results.
+
 ## Overview and Organic Marketing
 
 The [Overview 3 table](OVERVIEW.md) uses one publication cohort and keeps the latest valid lifetime value of each metric independently through the end date. Missing later fields can leave an earlier verified value in place. Never sum repeated snapshots. Display partial counts with post coverage, unavailable metrics as N/A and explicit zeros as zero.
