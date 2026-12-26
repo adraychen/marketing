@@ -332,7 +332,10 @@ def evidence(report,level,objective):
             labels[alias]=r["Content"]
             items.append({"alias":alias,"platform":r["Platform"],"format":r["Creative"],
                           "collection":r["Collection"],"themes":r["CTA / themes"],
-                          "values":{k:v for k,v in r.items() if isinstance(v,(int,float))}})
+                          "values":{k:v for k,v in r.items() if isinstance(v,(int,float))
+                                    and k not in ("CSV unsplit views","IG all surfaces incl ads")
+                                    and not k.startswith("IG total ")}})
+        # All-surface counts overlap other platforms. Render them locally in a typed table.
         if not items:
             raise ValueError("No measured Reels for this selection.")
         return {"scope":{"basis":"Lifetime at observation. Spend and business outcomes use selected dates."},

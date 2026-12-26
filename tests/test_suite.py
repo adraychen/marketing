@@ -74,3 +74,12 @@ def test_instagram_separate_surface_counters():
     assert data[0][1]["Organic media views"]==13
     assert data[0][1]["IG total views (all surfaces)"]==691
     assert "Paid views" not in data[0][1]
+
+def test_ai_surface_coverage_is_rendered_separately():
+    from backend.reporting import evidence
+    rows=[{"Content":"Public title","Platform":"Instagram","Creative":"Reel","Collection":"Example",
+           "CTA / themes":None,"API organic views":13,"IG total views (all surfaces)":691,
+           "CSV unsplit views":691,"IG native skip rate":0}]
+    data,_=evidence({"scope":{},"suite":{"Reel performance":rows}},"Reels","Awareness")
+    assert data["items"][0]["values"]=={"API organic views":13,"IG native skip rate":0}
+    assert "|Instagram|13|N/A|691|" in reel_report.evidence_table(rows)

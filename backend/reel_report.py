@@ -83,7 +83,8 @@ def build(report, details, batches, corrections, f, delivery=None):
         mapping = ({"Combined views":"Views","Combined unique viewers":"Viewers",MEDIA:"Views from Organic posts",
                     "Combined reactions":"Reactions","Combined comments":"Comments","Combined shares":"Shares",
                     "Combined average watch time (ms)":"Average Seconds viewed","Combined watch time (ms)":"Seconds viewed"}
-                   if fb else {MEDIA:"Views",REACH:"Reach","Likes / Reactions":"Likes","Comments":"Comments","Shares":"Shares","Saves":"Saves"})
+                   if fb else {"IG total views (all surfaces)":"Views","IG total likes (all surfaces)":"Likes",
+                               "IG total comments (all surfaces)":"Comments",MEDIA:"Views",REACH:"Reach","Likes / Reactions":"Likes","Comments":"Comments","Shares":"Shares","Saves":"Saves"})
         values, times = {},{}
         for b,x in by_id[item]:
             key = {**identity,"CSV post":x["post"],"Batch":str(b["batch"]),"CSV observed":b["observed"]}
@@ -105,10 +106,10 @@ def build(report, details, batches, corrections, f, delivery=None):
                     a /= 1000
                 v=fields[field]
                 comparable = fb and a is not None and utc(t)==b["observed"] and field=="Views"
-                comparison.append({**key,"Metric":field,"API":a,"API UTC":t,"CSV":v,
+                comparison.append({**key,"Metric":field,"API definition":label if label!=REACH else "IG estimated reach","API":a,"API UTC":t,"CSV":v,
                     "Absolute difference":abs(v-a) if comparable else None,
                     "Difference %":100*(v-a)/a if comparable and a else None,
-                    "Status":"Missing API" if a is None else "Scope unverified" if not fb else
+                    "Status":"Missing API" if a is None else "Same value · scope unverified" if not fb and a==v else "Scope unverified" if not fb else
                     "Different timestamps" if utc(t)!=b["observed"] else "Definition unverified" if not comparable else
                     "Conflict" if a!=v else "Matched"})
         retention.extend({**identity,**x} for x in info.get("graphs",[]))
@@ -131,7 +132,6 @@ def build(report, details, batches, corrections, f, delivery=None):
                "Age (days)":r.get("Age at observation (days)"),"Duration (s)":duration,
                "API combined views":r.get("Combined views") if fb else None,
                "API organic views":r.get(MEDIA),"API paid views":r.get("Paid views"),
-               "IG all surfaces incl ads":r.get("IG total views (all surfaces)"),
                "API viewers":r.get("Combined unique viewers"),"IG API reach":None if fb else r.get(REACH),
                "CSV organic views":values.get("Views from Organic posts") if fb else None,
                "CSV boosted views":values.get("Views from Boosted posts") if fb else None,
@@ -202,3 +202,16 @@ def qualify(report):
                 r["Engagement rate definition"]="Organic interactions / organic API views from matched observations."
                 r["Performance scope"]="Instagram organic views · separate all-surface totals"
                 r["Visibility definition"]="Media Insights views exclude ad interactions. CSV and all-surface metrics are separate."
+
+def evidence_table(rows):
+    """Source labels and figures are application data, independent of model prose."""
+    columns={"API organic":"API organic views","FB API combined":"API combined views",
+             "IG all surfaces":"IG total views (all surfaces)","CSV organic":"CSV organic views",
+             "CSV boosted":"CSV boosted views","API avg (s)":"API average (s)",
+             "CSV avg (s)":"CSV average (s)","IG skip (%)":"IG native skip rate","FB replays":"Replays"}
+    table=["**Lifetime evidence by source** · View columns overlap. IG all surfaces can include Facebook and ads.",
+           "|Reel|Platform|"+"|".join(columns)+"|","|---|---|"+"---:|"*len(columns)]
+    for n,row in enumerate(rows,1):
+        vals=[str(row[key]) if row.get(key) is not None else "N/A" for key in columns.values()]
+        table.append(f"|{n}|{row['Platform']}|"+"|".join(vals)+"|")
+    return table[0]+"\n\n"+"\n".join(table[1:])

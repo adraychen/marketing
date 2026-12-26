@@ -40,7 +40,7 @@ async def invalid_request(_request, _exc):
 
 @app.get("/health")
 def health():
-    return {"suite_reporting": 1, "mode": MODE, "organic_policy": POLICY_VERSION, "overview_version": "overview-2026-12-17.1",
+    return {"suite_reporting": 2, "mode": MODE, "organic_policy": POLICY_VERSION, "overview_version": "overview-2026-12-17.1",
             "meta_reporting": "unified-1", "full_reporting": 1, "review_ai": MODE == "live" and review_ai_enabled()}
 
 
@@ -711,6 +711,17 @@ def organic_analysis(org: str, filters: reporting.Organic, level: str, objective
             " Always call unsplit Facebook views combined (paid and organic). Never present these as organic-only,"
             " even in headlines. Do not combine them with Instagram views. Observation spans are not full days."
         )
+        if level=="Reels":
+            from backend.reel_report import evidence_table
+            header.append(evidence_table(report["suite"]["Reel performance"]))
+            instructions += (
+                " The dashboard renders the complete numeric table. Write interpretation in prose only."
+                " Do not generate another table or footnotes. All Instagram view and like counts supplied to you"
+                " are organic. Do not discuss all-surface counts. Facebook API views are combined, CSV organic"
+                " views are separate earlier evidence. Never infer paid delivery from a combined field."
+                " Cite the native Instagram skip percentages where supplied. Lower skip suggests a possible"
+                " opening improvement to test. Do not treat it as a completion rate."
+            )
         review = meta_analysis.structured_review(evidence,instructions)
         if any(item["platform"] == "Facebook" for item in evidence["items"]):
             review["summary"] = ("**Facebook scope** · Combined views include any paid delivery. "
