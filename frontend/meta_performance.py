@@ -330,6 +330,10 @@ def show(base, mode, placement=None):
     sample = report["levels"]["Total"][0]["current"]
     if not sample["complete"]:
         st.warning("Partial date coverage. Only stored observations are available.")
+    if report["scope"].get("classification_note"):
+        amount = report["scope"].get("unclassified_spend_cad")
+        display = "N/A" if amount is None else f"CAD {amount:,.2f}"
+        st.warning(f"Unclassified spend before the ad type filter is {display}. Verified boost spend may be incomplete.")
     if report["issues"]:
         st.warning("Placement delivery differs from ad totals. Check reconciliation before comparing platforms.")
     for account in accounts:

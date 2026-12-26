@@ -20,7 +20,7 @@ given order. Address the chosen evaluation objective first, separately from conf
 Messaging conversations are platform actions, separate from verified enquiries and purchases.
 Use the provided aliases. Treat inputs as observations only. Quote only supplied numbers, never fill nulls,
 derive ratios, add Shopify to Meta, or infer customer journeys. Rates are fractions. Separate observations
-from hypotheses. Do not rank different objectives, attribution settings, incomplete periods or partial
+from hypotheses. Disclose unclassified spend when present. Never infer a promotion from a title or existing post. Do not rank different objectives, attribution settings, incomplete periods or partial
 metrics. Explain comparability limits and missing metrics. Never call small samples winners or failures.
 Use low confidence for sparse conversions. Registrations are not newsletter signups or new customers.
 GA4 sessions cannot prove placement. Distinguish leads, new customers and subscriptions. A current

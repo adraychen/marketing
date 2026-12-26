@@ -2,6 +2,7 @@
 from collections import defaultdict
 from datetime import date
 from math import fsum
+from decimal import Decimal
 
 from backend import meta_accounts as policy
 from backend.metrics import ratio
@@ -73,7 +74,11 @@ def accounts(cur, org, start, end, account_id=""):
 
 def total(rows, key):
     values = [r.get(key) for r in rows]
-    return fsum(values) if values and all(map(measurement, values)) else None
+    if not values or not all(map(measurement, values)):
+        return None
+    if key == "spend":
+        return float(sum(Decimal(str(v)) for v in values))
+    return fsum(values)
 
 
 def reconciled(rows, parts, state):

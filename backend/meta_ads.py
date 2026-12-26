@@ -77,8 +77,9 @@ def write_import(cur, org, config, account, resources, metrics, first, end):
     counts = {kind:len(rows) for kind,rows in resources.items()}
     counts.update(daily_ad_rows=len(metrics), review_count=len(account.get("review", {})),
                   start=str(first), end=str(end), placements=account.get("publisher_platform", {}).get("state"))
-    cur.execute("insert into marketing_meta_ads_sync_runs(organization_id,account_id,status,counts) values(%s,%s,'succeeded',%s)",
-                (org,account_id,Json(counts)))
+    state = "partial" if counts["placements"] == "unavailable" else "succeeded"
+    cur.execute("insert into marketing_meta_ads_sync_runs(organization_id,account_id,status,counts) values(%s,%s,%s,%s)",
+                (org,account_id,state,Json(counts)))
     return counts
 
 
@@ -96,6 +97,9 @@ def run_sync(org, days=90):
             counts = sync_account(org, dict(config, account_id=account_id), days)
             results[account_id] = dict(status="succeeded", counts=counts)
         except SyncBusy:
+            with database() as cur:
+                cur.execute("""insert into marketing_meta_ads_sync_runs(organization_id,account_id,status,message)
+                    values(%s,%s,'skipped','Account already synchronizing')""",(org,account_id))
             results[account_id] = dict(status="busy")
         except (MetaAdsError, psycopg2.Error) as exc:
             results[account_id] = dict(status="failed", message=str(exc) if isinstance(exc, MetaAdsError) else "Database unavailable")
@@ -106,6 +110,28 @@ def run_sync(org, days=90):
         raise MetaAdsError(" ".join(k+" "+v.get("message",v["status"]) for k,v in results.items()))
     return {"accounts": results, "partial": states != {"succeeded"} or any(
         r.get("counts", {}).get("placements") == "unavailable" for r in results.values())}
+
+
+def retain_snapshot(cur, org, aid, first, end, daily, parts):
+    """Reject silent truncation and preserve the exact pre-refresh delivery rows."""
+    snapshot = {}
+    for table, rows in (("marketing_meta_ads_daily", daily), ("marketing_meta_platform_daily", parts)):
+        if rows is None:
+            continue
+        cur.execute(f"""select data from {table} where organization_id=%s and account_id=%s
+                         and day between %s and %s order by day,ad_id""", (org,aid,first,end))
+        old = [r["data"] for r in cur.fetchall()]
+        def grain(r):
+            return (r["ad_id"],r["day"],r.get("publisher_platform"))
+        incoming = {grain(r):r.get("spend") for r in rows}
+        if len(rows) != len(incoming) or any(grain(r) not in incoming or
+                (r.get("spend") is not None and incoming[grain(r)] is None) for r in old):
+            raise MetaAdsError("Incomplete Meta replacement. Retained prior reporting rows for review.")
+        if old:
+            snapshot[table] = old
+    if snapshot:
+        cur.execute("""insert into marketing_meta_spend_history(organization_id,account_id,observations)
+                       values (%s,%s,%s)""", (org,aid,Json(snapshot)))
 
 
 def sync_account(org, config, days):
@@ -149,15 +175,19 @@ def sync_account(org, config, days):
                     try:
                         platform_rows = fetch_platforms(client, config, first, end)
                         platform_rows = [r for r in platform_rows if policy.allowed(account_id, r)]
+                        if any(i.get("metric") in (None,"spend") for i in reconcile(metrics, platform_rows)):
+                            raise MetaAdsError("Platform breakdown disagrees with ad totals. Prior breakdown retained.")
                         platform_state = {"state": "available", "start": str(first), "end": str(end),
                                           "last_successful_sync": datetime.now(timezone.utc).isoformat(),
                                           "error": None, "reconciliation": reconcile(metrics, platform_rows)}
                     except (MetaAdsError, httpx.HTTPError, KeyError, ValueError, TypeError) as exc:
+                        platform_rows = None
                         platform_state = {**platform_state, "state": "unavailable", "error":
                                           str(exc) if isinstance(exc, MetaAdsError) else "Platform request failed; prior data retained."}
                 else:
                     platform_state = {"state": "unavailable", "error": "Apply the Meta platform delivery migration before syncing."}
                 account["publisher_platform"] = platform_state
+            retain_snapshot(cur, org, account_id, first, end, metrics, platform_rows)
             counts = write_import(cur,org,config,account,resources,metrics,first,end)
             if platform_rows is not None:
                 cur.execute("delete from marketing_meta_platform_daily where organization_id=%s and account_id=%s and day between %s and %s",

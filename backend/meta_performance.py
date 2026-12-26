@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 from hashlib import sha256
 import json
 from math import fsum
+from decimal import Decimal
 from typing import Literal
 from urllib.parse import parse_qs
 
@@ -74,6 +75,26 @@ def creative_info(ad, published):
     return dict(kind=kind, creative_format=format_name, basis=reason, content_id=original, story_ids=ids)
 
 
+def classify_promotion(ad, campaign, info):
+    """Campaign association needs a matching source. A reused story alone is ambiguous."""
+    creative = ad.get("creative") or {}
+    target = str(campaign.get("boosted_object_id") or "")
+    source = str(creative.get("source_instagram_media_id") or "")
+    if target and target != "0":
+        matches = [key for key in info["story_ids"] if key == target or key.endswith("_"+target)]
+        if matches:
+            info.update(kind=TYPES[1], basis="Campaign boosted_object_id matches creative reference",
+                        content_id=matches[0])
+        else:
+            info.update(kind=TYPES[2], basis="Campaign boost target does not match creative")
+    elif ad.get("account_id") == policy.SECONDARY and ad.get("id") == policy.INSTAGRAM_BOOST:
+        if policy.allowed(policy.SECONDARY, ad, "ads") and source == policy.REVIEWED_INSTAGRAM_SOURCE:
+            info.update(kind=TYPES[1], basis="Reviewed promotion and original Instagram media match",
+                        content_id=source)
+        else:
+            info.update(kind=TYPES[2], basis="Reviewed promotion evidence changed or missing")
+
+
 def normalize(row, info):
     result = {**row, **info}
     actions = defaultdict(list)
@@ -100,6 +121,8 @@ def aggregate(rows, complete, outcomes=(), external_ok=None):
         valid = [r[key] for r in rows if measurement(r.get(key))]
         counts[key] = len(valid)
         subtotal = fsum(valid) if valid else None
+        if key == "spend" and valid:
+            subtotal = float(sum(Decimal(str(v)) for v in valid))
         if valid and (len(valid) != len(rows) or not complete):
             partial.append(key)
             if not subtotal:
@@ -328,16 +351,7 @@ def build(data, sources, filters, start):
     for ad in data["ads"]:
         campaign = campaigns.get(ad.get("campaign_id"), {})
         info = creative_info(ad, published)
-        boosted = str(campaign.get("boosted_object_id") or "")
-        if boosted and boosted != "0":
-            linked = any(x == boosted or x.endswith("_"+boosted) for x in info["story_ids"])
-            info.update(kind=TYPES[1] if linked else TYPES[2],
-                        basis="Campaign boost matches creative" if linked else "Boost target not matched to ad",
-                        content_id=boosted if linked else info["content_id"])
-        if ad.get("account_id") == policy.SECONDARY and ad["id"] == policy.INSTAGRAM_BOOST:
-            source = (ad.get("creative") or {}).get("source_instagram_media_id")
-            info.update(kind=TYPES[1], basis="Verified Instagram post promotion in Ads Manager",
-                        content_id=source or info["content_id"])
+        classify_promotion(ad, campaign, info)
         ads[ad["id"]] = {**ad, **info}
     # Resolve tags across both accounts before filtering, so shared UTMs stay ambiguous.
     universe = {a["id"]:a for a in data.get("attribution_ads", [])}
@@ -426,7 +440,19 @@ def build(data, sources, filters, start):
     detail = [dict(account_id=r.get("account_id"), day=r["day"], ad_id=r["ad_id"],
                    campaign_id=r["campaign_id"], adset_id=r.get("adset_id"),
                    platform=r.get("publisher_platform") or "All placements", ad_type=r["kind"],
+                   classification_basis=ads.get(r["ad_id"], {}).get("basis","Missing ad metadata"),
+                   original_content_id=ads.get(r["ad_id"], {}).get("content_id"),
                    **{k:r.get(k) for k in (*BASE,*ACTIONS)}) for r in rows]
+    # Disclose potential additional boosts even while filtering to verified boosts.
+    universe_filters = filters.model_copy(update={"kind": ""})
+    uncertain = [r for r in (prepared["platform_daily"] if filters.platform else prepared["daily"])
+                 if str(start) <= r["day"] <= str(end) and matches(r, universe_filters)
+                 and (not filters.platform or filters.platform == r["publisher_platform"])
+                 and r["kind"] == TYPES[2]]
+    if uncertain:
+        amounts = [Decimal(str(r["spend"])) for r in uncertain if measurement(r.get("spend"))]
+        scope["unclassified_spend_cad"] = float(sum(amounts)) if amounts else None
+        scope["classification_note"] = "Unclassified delivery before ad type filtering. Verified boost spend may be incomplete."
     payload = dict(scope=scope, delivery=detail, accounts=account_dates, missing_accounts=data.get("missing_accounts", []), levels=levels, metadata=metadata, platforms=options,
                    campaigns=[dict(id=c["id"], account_id=c.get("account_id"), name=c.get("name"), status=c.get("effective_status") or c.get("status"))
                               for c in campaigns.values()], daily=daily, flagged=flagged, issues=issues,

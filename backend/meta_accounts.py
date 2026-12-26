@@ -10,6 +10,8 @@ LABELS = {"": "All Okoo advertising accounts", PRIMARY: "Primary Okoo account",
 ACCOUNTS = (PRIMARY, SECONDARY)
 # Verified via Ads Manager and the production Graph response, 2026-12-19.
 INSTAGRAM_BOOST = "120250533577790543"
+# Ads Manager on 2026-12-26 and matching campaign boosted_object_id / creative source.
+REVIEWED_INSTAGRAM_SOURCE = "18153897481566287"
 APPROVED = {
     INSTAGRAM_BOOST: ("120250533576630543", "120250533576790543"),
     "120250533558890543": ("120250533558980543", "120250533558900543"),

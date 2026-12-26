@@ -156,4 +156,9 @@ if __name__=="__main__":
             sync_humans()
         except Exception:
             print("Shopify session check unavailable.")
+        try:
+            from backend.meta_spend_audit import requested
+            requested(environment("META_ADS_ORGANIZATION_ID"))
+        except Exception:
+            print("Meta reporting audit unavailable.")
     raise SystemExit(result)
