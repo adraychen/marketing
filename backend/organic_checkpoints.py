@@ -161,4 +161,9 @@ if __name__=="__main__":
             requested(environment("META_ADS_ORGANIZATION_ID"))
         except Exception:
             print("Meta reporting audit unavailable.")
+        try:
+            from backend.meta_reach import pending
+            pending(environment("META_ADS_ORGANIZATION_ID"))
+        except Exception:
+            print("Meta reach queue unavailable.")
     raise SystemExit(result)

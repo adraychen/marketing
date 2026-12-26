@@ -177,13 +177,17 @@ def filters_for(base, prefix, placement, window):
 def cards(report):
     total = report["levels"]["Total"][0]
     for keys in (("spend","impressions","inline_link_clicks","link_cpc"),
+                 ("clicks","ctr","reach","frequency"),
                  ("website_purchases","website_purchase_value","meta_cpa","meta_roas"),
                  ("orders","sales","shop_cpa","shop_roas")):
         for col,k in zip(st.columns(4), keys):
             delta = total["percent"].get(k)
             previous = shown(total["previous"], k)
             col.metric(LABELS[k], shown(total["current"], k), None if delta is None else f"{delta:+.1%}",
-                       delta_color="off", border=True, help=f"Previous period {previous}")
+                       delta_color="off", border=True, help=definition(k) if k in ("reach","frequency","clicks","inline_link_clicks") else f"Previous period {previous}")
+    if report["scope"]["account_id"] == "all":
+        st.caption("Estimated reach by account · " + " · ".join(
+            r["label"] + " " + shown(r["current"], "reach") for r in report["levels"]["Accounts"]))
     st.caption("* Reported subtotal. N/A means unavailable or incompatible. Meta website purchases and Shopify orders use separate attribution models.")
 
 
@@ -374,7 +378,10 @@ def definition(key):
     from backend.meta_performance import RATES,ACTIONS
     if key in RATES:
         return " / ".join(RATES[key])+(" × 1000" if key=="cpm" else "")
-    return {"reach":"Unique reach only for a single observation","frequency":"Single observation only",
+    return {"reach":"Estimated people reached for the selected period. Meta does not provide deduplicated reach across these accounts. Select one account for reach and frequency. Unsupported periods show N/A.",
+            "frequency":"Impressions divided by estimated reach for the same dates and audience. Never summed.",
+            "clicks":"Meta clicks (all), including interactions with the ad.",
+            "inline_link_clicks":"Meta link clicks to destinations on or off Meta. This is separate from outbound clicks.",
             "orders":"Shopify eligible attributed orders","sales":"Shopify attributed revenue CAD",
             "visits":"GA4 paid sessions","enquiries":"Verified paid conversations by Toronto enquiry date",
             "qualified_leads":"Qualification unavailable","newsletter":"No verified signup feed",

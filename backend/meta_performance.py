@@ -1,4 +1,4 @@
-"""One reporting grain for all three paid Meta pages. No live provider calls."""
+"""Daily delivery facts plus separately scoped account reach."""
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from hashlib import sha256
@@ -130,10 +130,10 @@ def aggregate(rows, complete, outcomes=(), external_ok=None):
         if key in ("website_purchases", "website_purchase_value") and len(settings) > 1:
             subtotal = None
         values[key] = subtotal
-    for key in ("reach", "frequency"):
-        values[key] = rows[0][key] if len(rows) == 1 and measurement(rows[0].get(key)) else None
-        if values[key] is not None and not complete:
-            partial.append(key)
+    values.update(reach=None, frequency=None)
+    if complete and len(rows)==1 and measurement(rows[0].get("reach")):
+        values["reach"] = rows[0]["reach"]
+        values["frequency"] = ratio(values["impressions"],values["reach"])
     for key in EXTERNAL:
         valid = [r[key] for r in outcomes if measurement(r.get(key))]
         values[key] = fsum(valid) if valid else None
@@ -322,6 +322,9 @@ def period(data, sources, filters, start, end):
             if level == "Platforms":
                 ext["visits"] = False
             totals[identifier] = aggregate(entries, ok, linked, ext)
+            if ((level != "Daily" and first != last) or
+                    (not filters.account_id and level in ("Total","Daily","Platforms","Ad types","Creative formats"))):
+                totals[identifier]["values"].update(reach=None,frequency=None)
         levels[level] = totals
     # Only an empty delivery day can imply zero. A filter miss or a missing
     # spend field on an actual ad is not evidence of no delivery.
@@ -330,10 +333,11 @@ def period(data, sources, filters, start, end):
     if not (filters.ads or filters.adsets or filters.campaigns or filters.kind or data.get("missing_accounts")):
         occupied = {(r["account_id"], r["day"]) for source in ("daily", "platform_daily")
                     for r in data.get(source, []) if r.get("account_id")}
-        def zero_sample():
-            sample = aggregate([], True)
-            sample["values"]["spend"] = 0.0
-            return sample
+        def no_delivery(group, key, account=False):
+            sample = group.setdefault(key, aggregate([], True))
+            sample["values"].update(spend=0.0, impressions=0, clicks=0, inline_link_clicks=0)
+            if account or filters.account_id:
+                sample["values"]["reach"] = 0
 
         empty_days = {}
         dates = {str(start + timedelta(days=i)) for i in range((end-start).days+1)}
@@ -345,13 +349,13 @@ def period(data, sources, filters, start, end):
                                and (aid, d) not in occupied and (not filters.platform or
                                state.get("state") == "available" and state["start"] <= d <= state["end"])}
             if empty_days[aid] == dates:
-                levels["Accounts"].setdefault(aid, zero_sample())["values"]["spend"] = 0.0
+                no_delivery(levels["Accounts"],aid,True)
         if len(empty_days) == len(wanted):
             shared = set.intersection(*empty_days.values())
             for d in shared:
-                levels["Daily"].setdefault(d, zero_sample())["values"]["spend"] = 0.0
+                no_delivery(levels["Daily"],d)
             if shared == dates and not rows:
-                levels["Total"]["Total"]["values"]["spend"] = 0.0
+                no_delivery(levels["Total"],"Total")
     return levels, parts, rows
 
 
@@ -447,7 +451,10 @@ def build(data, sources, filters, start):
     for name, deliveries in group(parts, "publisher_platform").items():
         days = group(deliveries, "day")
         for day, entries in sorted(days.items()):
-            daily.append(dict(day=day, platform=name, **aggregate(entries, True)["values"]))
+            values = aggregate(entries, True)["values"]
+            if not filters.account_id:
+                values.update(reach=None,frequency=None)
+            daily.append(dict(day=day, platform=name, **values))
     flagged = [dict(account_id=r.get("account_id"), day=r["day"], ad_id=r["ad_id"], platform=r["publisher_platform"],
                     clicks=r["clicks"], inline_link_clicks=r["inline_link_clicks"])
                for r in parts if measurement(r.get("clicks")) and measurement(r.get("inline_link_clicks"))
@@ -512,6 +519,8 @@ def report(org, filters):
         raise ValueError("This report requires a CAD ad account.")
     from backend.reporting import linked_posts
     result = build(data, fetch_sources(org, first, filters.end), filters, start)
+    from backend.meta_reach import attach
+    attach(result, org, filters)
     from psycopg2 import Error
     try:
         result["linked"] = linked_posts(org,result)

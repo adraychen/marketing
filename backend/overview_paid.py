@@ -169,7 +169,7 @@ def performance(accounts, days):
                 if subset or label != OTHER:
                     table.append(metrics(label, subset, complete))
                     if empty_period:
-                        table[-1]["spend"] = 0.0
+                        table[-1].update(spend=0.0, impressions=0, clicks=0)
         else:
             table.append(metrics(name, rows, complete))
         canonical.extend(rows)

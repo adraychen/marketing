@@ -18,6 +18,7 @@ SECTIONS = ("Executive summary", "Key findings", "Comparative analysis", "Conver
 INSTRUCTIONS = """Advise Okoo, a Canadian Citizen watch merchant. Write six concise Markdown sections in the
 given order. Address the chosen evaluation objective first, separately from configured objectives.
 Messaging conversations are platform actions, separate from verified enquiries and purchases.
+Never add or extrapolate reach or frequency across dates, placements, ads or accounts.
 Use the provided aliases. Treat inputs as observations only. Quote only supplied numbers, never fill nulls,
 derive ratios, add Shopify to Meta, or infer customer journeys. Rates are fractions. Separate observations
 from hypotheses. Disclose unclassified spend when present. Never infer a promotion from a title or existing post. Do not rank different objectives, attribution settings, incomplete periods or partial
