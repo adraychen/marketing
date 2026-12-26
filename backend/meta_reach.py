@@ -4,7 +4,8 @@ import httpx
 import psycopg2
 from psycopg2.extras import Json
 from backend import meta_accounts as policy
-from backend.connectors.meta_ads import configuration, Reader, MetaAdsError
+from backend.connectors.meta_ads import configuration, Reader, MetaAdsError, action_value
+from backend.metrics import ratio
 from backend.repositories import database
 
 
@@ -19,7 +20,15 @@ def fetch(reader, aid, start, end, ids, split):
     if split:
         params["breakdowns"] = "publisher_platform"
     result = {}
-    for row in reader.rows("act_"+aid+"/insights", params):
+    path = "act_"+aid+"/insights"
+    # Reuse the exact account/date/ad scope. Keep the original request available
+    # if a placement or API version cannot return the optional purchase fields.
+    try:
+        rows = list(reader.rows(path, dict(params, fields=params["fields"]+",spend,actions,action_values",
+                                           use_unified_attribution_setting="true",action_report_time="impression")))
+    except MetaAdsError:
+        rows = reader.rows(path, params)
+    for row in rows:
         key = row["publisher_platform"] if split else ""
         if (row["account_id"] != aid or row["date_start"] != str(start)
                 or row["date_stop"] != str(end) or key in result
@@ -75,6 +84,35 @@ def pending(org):
         lookup(org,j["account_id"],j["start_day"],j["end_day"],j["ad_ids"],j["by_platform"])
 
 
+def verify_purchases(record, row):
+    """Confirm sparse ad-day subtotals against a single matching Insights observation."""
+    from backend.meta_performance import change
+    sample = record["current"]
+    v = sample["values"]
+    if (not sample["complete"] or len(sample["settings"]) != 1 or "Unknown" in sample["settings"]
+            or "spend" in sample["partial"] or "impressions" in sample["partial"]
+            or v["impressions"] != int(row["impressions"])):
+        return
+    try:
+        if float(row["spend"]) != v["spend"]:
+            return
+        for field, key in (("actions","website_purchases"),("action_values","website_purchase_value")):
+            amount = action_value(row.get(field), "offsite_conversion.fb_pixel_purchase")
+            if amount is None or (v[key] is not None and abs(amount-v[key]) > 0.000001):
+                continue
+            v[key] = amount
+            if key in sample["partial"]:
+                sample["partial"].remove(key)
+            sample.setdefault("period_verified", []).append(key)
+            if field == "actions":
+                v["meta_cpa"] = ratio(v["spend"],amount)
+            else:
+                v["meta_roas"] = ratio(amount,v["spend"])
+            record["absolute"], record["percent"] = change(sample,record["previous"])
+    except (KeyError,ValueError,TypeError,MetaAdsError):
+        return
+
+
 def attach(result, org, filters):
     levels = result["levels"]
     scope = result["scope"]
@@ -96,6 +134,13 @@ def attach(result, org, filters):
         row = lookup(org,aid,scope["start"],scope["end"],ids,bool(platform)).get(platform)
         if not row or int(row["impressions"]) != impressions or int(row["reach"]) <= 0:
             continue
+        verify_purchases(record,row)
+        if all(r["account_id"] == aid for r in result["delivery"]):
+            verify_purchases(levels["Total"][0],row)
+            for name in ("Campaigns","Ad sets","Ads and creative"):
+                for group in levels[name]:
+                    if group["current"]["rows"] == sample["rows"]:
+                        verify_purchases(group,row)
         targets = [sample]
         if len(selected)==1:
             targets.append(levels["Total"][0]["current"])

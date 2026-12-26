@@ -24,7 +24,7 @@ derive ratios, add Shopify to Meta, or infer customer journeys. Rates are fracti
 from hypotheses. Disclose unclassified spend when present. Never infer a promotion from a title or existing post. Do not rank different objectives, attribution settings, incomplete periods or partial
 metrics. Explain comparability limits and missing metrics. Never call small samples winners or failures.
 Use low confidence for sparse conversions. Registrations are not newsletter signups or new customers.
-GA4 sessions cannot prove placement. Distinguish leads, new customers and subscriptions. A current
+Cost per order or purchase is not customer acquisition cost. GA4 sessions cannot prove placement. Distinguish leads, new customers and subscriptions. A current
 variant margin estimate takes precedence over the general benchmark and is not verified profit.
 Original post lifetime views and paid delivery have different periods and units. Never add them or
 treat repeated original observations as distinct. Organic production costs are unknown. No causal claims. Give concrete advisory tests, not automatic changes. Limit to 450 words."""
@@ -64,7 +64,7 @@ def evidence(report, level, objective):
             "campaigns_selected": len(scope["campaign_filter"]) or "All", "comparison":level,
             "objective":objective, "priorities":OBJECTIVES[objective], "sections":SECTIONS,
             "total":item(report["levels"]["Total"][0], "Total"), "items":comparisons,
-            "sources":"Meta impression-time pixel purchases, Shopify last non-direct click with last-visit fallback, GA4 paid sessions",
+            "sources":"Meta website purchases by conversion date, Shopify last non-direct click with last-visit fallback, GA4 paid sessions",
             "benchmarks_CAD":{"general_margin_per_watch":[60,100], "target_ad_cost_per_sale":[30,40]},
             "source_windows":report["external"], "delivery_disagreements":len(report["issues"]),
             "link_click_exceptions":len(report["flagged"])}

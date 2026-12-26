@@ -5,7 +5,7 @@ from backend.connectors.meta_ads import Reader, MetaAdsError, insight_params, no
 
 METRICS = ("spend", "clicks", "impressions", "inline_link_clicks", "landing_page_views", "website_purchases", "website_purchase_value")
 NOTE = ("Meta daily ad/publisher-platform observations; account time zone, unified ad-set attribution, "
-        "impression-time reporting. Reach is unique only within each returned row and is never summed. "
+        "Meta reporting dates for website conversions. Reach is unique only within each returned row and is never summed. "
         "These rows are a breakdown of delivery, not additional purchases. Campaign totals continue to use "
         "unbroken ad rows. Shopify orders and GA4 purchases are separate measurements.")
 

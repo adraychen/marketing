@@ -17,8 +17,8 @@ PERIODS = ("Last 7 days", "Last 30 days", "Last 90 days", "Lifetime", "Custom da
 LABELS = {
     "enquiries":"Verified product enquiries", "qualified_leads":"Qualified leads",
     "spend":"Spend", "impressions":"Impressions", "inline_link_clicks":"Link clicks", "link_cpc":"Cost per link click",
-    "website_purchases":"Meta purchases", "website_purchase_value":"Meta purchase value", "meta_cpa":"Meta CPA",
-    "meta_roas":"Meta ROAS", "orders":"Shopify orders", "sales":"Shopify sales", "shop_cpa":"Shopify CPA",
+    "website_purchases":"Meta purchases", "website_purchase_value":"Meta purchase value", "meta_cpa":"Meta cost per purchase",
+    "meta_roas":"Meta ROAS", "orders":"Shopify paid orders", "sales":"Shopify paid sales", "shop_cpa":"Shopify cost per order",
     "shop_roas":"Shopify ROAS", "cpm":"CPM", "reach":"Reach", "frequency":"Frequency", "clicks":"All clicks",
     "ctr":"All-click CTR", "link_ctr":"Link CTR", "cpc":"Cost per all click", "landing":"Landing page views",
     "visits":"GA4 visits", "reactions":"Reactions", "comments":"Comments", "shares":"Shares", "saves":"Saves",
@@ -70,7 +70,7 @@ def export_rows(report, level):
     for r in report["levels"][level] + report["levels"]["Total"]:
         scope = report["scope"]
         row = {**scope, "level":level, "item":r["label"], "platform":r["id"] if level=="Platforms" and r["id"]!="Total" else scope["platform"],
-               "attribution":"Meta website pixel / Shopify last non-direct click with last visit fallback / GA4 paid sessions",
+               "attribution":"Meta website purchase by conversion date / Shopify last non-direct click with last visit fallback / GA4 paid sessions",
                "source_windows":report["external"], "rates":"fractions", "data_version":report["version"]}
         if level=="Daily" and r["id"]!="Total" and scope["previous_start"]:
             row["previous_date"]=str(date.fromisoformat(scope["previous_start"])+(date.fromisoformat(r["id"])-date.fromisoformat(scope["start"])))
@@ -80,6 +80,7 @@ def export_rows(report, level):
             sample = r[period]
             for field in ("types","objectives","settings","complete","rows","days","partial","reported"):
                 row[f"{period}_{field}"] = sample[field]
+            row[period+"_verified_period_metrics"] = sample.get("period_verified", [])
             row[period+"_unavailable"] = [k for k,v in sample["values"].items() if v is None]
         for k in LABELS:
             row[k] = r["current"]["values"][k]
@@ -295,7 +296,7 @@ def availability(report, status, accounts, prefix):
         for source,dates in report["external"].items():
             st.write(f"{source} · {dates[0]} – {dates[1]}")
 
-        st.caption("Meta reports by impression date. Shopify uses order creation dates and last non-direct click with last-visit fallback. GA4 paid sessions use campaign tags and cannot establish delivery placement. Ambiguous tags remain unallocated at finer levels.")
+        st.caption("Meta reports website purchases by conversion date under the ad set attribution window. Shopify uses order creation dates and last non-direct click with last-visit fallback. GA4 paid sessions use campaign tags and cannot establish delivery placement. Ambiguous tags remain unallocated at finer levels.")
         st.caption("Link clicks use inline_link_clicks, separately from all clicks. Engagement rate uses post engagements divided by impressions. Ratios require compatible totals. Estimated margin excludes taxes and current variant costs, before ad and fulfillment costs.")
         if report["flagged"]:
             st.write("Rows where Meta returned more inline link clicks than all clicks")
@@ -389,5 +390,5 @@ def definition(key):
             "visits":"GA4 paid sessions","enquiries":"Verified paid conversations by Toronto enquiry date",
             "qualified_leads":"Qualification unavailable","newsletter":"No verified signup feed",
             "new_customers":"No verified first-order feed","gross_margin":"Before ad and fulfillment costs",
-            "website_purchases":"Meta website pixel purchases by impression date",
+            "website_purchases":"Meta website pixel purchases by conversion date",
             "website_purchase_value":"Meta website pixel value CAD"}.get(key,"Meta · "+ACTIONS.get(key,key))

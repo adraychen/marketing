@@ -37,8 +37,8 @@ def test_nov_1_14_overview_campaign_and_export(monkeypatch):
         assert summary['spend'] == pytest.approx(102.28)
         assert summary['website_purchases'] == 1
         assert summary['website_purchase_value'] == 314.50
-        assert summary['website_cpa'] == pytest.approx(102.28)
-        assert summary['website_roas'] == pytest.approx(3.07489245)
+        assert summary['website_cpa'] is None
+        assert summary['website_roas'] is None
         assert summary['website_purchases_missing_rows'] == 1
         assert summary['website_purchases_status'] == 'Reported subtotal'
     # Isolate the existing Meta export sections; do not invoke AI or extra evaluation.

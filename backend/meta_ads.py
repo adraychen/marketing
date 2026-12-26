@@ -12,7 +12,7 @@ from backend.repositories import database
 from backend.meta_platforms import fetch_platforms, reconcile
 
 POLICY = ("Meta paid delivery across all placements in the selected advertising accounts, not Facebook-only placement data. "
-          "Daily ad rows use account timezone, ad-set unified attribution, and action_report_time=impression. "
+          "Daily ad rows use account timezone, ad-set unified attribution, and Meta reporting dates for website conversions. "
           "Website purchases use only offsite_conversion.fb_pixel_purchase. Missing action categories remain unavailable, "
           "not zero. Raw action categories overlap and must not be summed. Meta conversions are separate from Shopify "
           "orders and Google Ads conversions. Reach and frequency are daily per-ad observations and are never added. "

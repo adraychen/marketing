@@ -137,8 +137,13 @@ def aggregate(rows, complete, outcomes=(), external_ok=None):
     for key in EXTERNAL:
         valid = [r[key] for r in outcomes if measurement(r.get(key))]
         values[key] = fsum(valid) if valid else None
-        if valid and not (external_ok or {}).get(key):
+        if key in ("orders", "sales") and (external_ok or {}).get(key) and not any("orders" in r for r in outcomes):
+            values[key] = 0
+        if valid and (not (external_ok or {}).get(key) or
+                      (key == "sales" and len(valid) != sum("orders" in r for r in outcomes))):
             partial.append(key)
+            if not values[key]:
+                values[key] = None
     for key, (num, den) in RATES.items():
         value = ratio(values[num], values[den]) if num not in partial and den not in partial else None
         values[key] = value * 1000 if key == "cpm" and value is not None else value
@@ -164,9 +169,12 @@ def tag_index(ads):
 def identify(tags, ads, index):
     """Only propagate a dimension shared by all possible matches. Tags can be reused."""
     campaign, content = tags.get("campaign"), tags.get("content")
-    ids = index.get((campaign, content)) or index.get((campaign, "")) or set()
-    if tags.get("term") in ids:
-        ids = {tags["term"]}
+    ids = index.get((campaign, content or ""), set())
+    term = tags.get("term")
+    if term and term in ads:
+        ids = ids & {term}
+    elif term and any(a.get("adset_id") == term for a in ads.values()):
+        ids = {i for i in ids if ads[i].get("adset_id") == term}
     matches = [ads[i] for i in ids]
     result = {}
     for field, name in (("account_id", "account_id"), ("id", "ad_id"), ("adset_id", "adset_id"), ("campaign_id", "campaign_id"), ("kind", "kind"), ("creative_format", "creative_format")):
@@ -212,10 +220,14 @@ def fetch_sources(org, first, end):
                     variants = {v["id"]: v for r in cur.fetchall() for v in r["data"].get("variants", [])}
                 for order in orders:
                     report, journey = order["report"] or {}, order["journey"] or {}
-                    platform, traffic = classify(report, journey, order["utm"])
+                    utm = (journey.get("lastVisit") or {}).get("utmParameters") or order["utm"] or {}
+                    platform, traffic = classify(report, journey, utm)
+                    if traffic in ("Unknown","Unspecified"):
+                        events.append(dict(day=str(order["day"]), tags={}, unresolved_order=True))
                     if traffic != "Paid" or platform not in ("Instagram", "Facebook", "Meta Ads", "Meta"):
                         continue
-                    tags = {k: report.get("utm_"+k) or order["utm"].get(k) for k in ("campaign","content","term")}
+                    # Never borrow a different visit's creative when Shopify supplies attribution.
+                    tags = {k: report.get("utm_"+k) if report else utm.get(k) for k in ("campaign","content","term")}
                     events.append(dict(day=str(order["day"]), publisher_platform=platform.lower(), tags=tags,
                                        orders=1, sales=float(order["amount"]) if order["currency"] == "CAD" else None,
                                        gross_margin=margin(order, variants)))
@@ -279,13 +291,17 @@ def period(data, sources, filters, start, end):
     complete = not data.get("missing_accounts") and str(account["synced_from"]) <= first <= last <= str(account["synced_through"])
     split_ok = bool(state.get("state") != "unavailable" and state.get("start") and state.get("end") and state["start"] <= first <= last <= state["end"])
     events, coverage = sources
-    in_period = [r for r in events if first <= r["day"] <= last]
+    unresolved = any(r.get("unresolved_order") and first <= r["day"] <= last for r in events)
+    in_period = [r for r in events if first <= r["day"] <= last and not r.get("unresolved_order")]
     outcomes = [r for r in in_period if matches(r, filters) and (
         not filters.platform or filters.platform == r.get("publisher_platform"))]
     scoped = {}
     for key, source in (("orders", "shopify_orders"), ("sales", "shopify_orders"), ("visits", "ga4_store")):
         c = coverage.get(source)
         scoped[key] = bool(c and c["start_day"] <= start <= end <= c["end_day"] and
+                           (source != "shopify_orders" or not unresolved and
+                            (not filters.platform or all(r.get("publisher_platform") in ("facebook","instagram")
+                                                         for r in in_period if "orders" in r))) and
                            all(matches(e, filters) or (not filters.campaigns or e.get("campaign_id"))
                                and (not filters.ads or e.get("ad_id")) and (not filters.adsets or e.get("adset_id"))
                                and (not filters.account_id or e.get("account_id")) and (not filters.kind or e.get("kind")) for e in in_period if key in e))
@@ -321,6 +337,8 @@ def period(data, sources, filters, start, end):
                    for k, valid in scoped.items()}
             if level == "Platforms":
                 ext["visits"] = False
+                if any(r.get(key) not in ("facebook","instagram") for r in outcomes if "orders" in r):
+                    ext["orders"] = ext["sales"] = False
             totals[identifier] = aggregate(entries, ok, linked, ext)
             if ((level != "Daily" and first != last) or
                     (not filters.account_id and level in ("Total","Daily","Platforms","Ad types","Creative formats"))):
