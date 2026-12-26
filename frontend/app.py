@@ -53,16 +53,17 @@ def app():
     mode = health["mode"]
     # A Streamlit hot update can retain imported Python modules from a previous
     # release. Fail closed until this entry point, renderer and API agree.
-    from frontend import organic_dashboard, marketing_overview
+    from frontend import organic_dashboard, marketing_overview, overview, overview_data
     release = "organic-2026-12-15.1"
     ready = (getattr(organic_dashboard, "RENDERER_VERSION", None) == release
              and health.get("organic_policy") == release)
     overview_ready = (getattr(marketing_overview, "OVERVIEW_VERSION", None) ==
-                      health.get("overview_version") == "overview-2026-12-17.1")
+                      health.get("overview_version") == "overview-2026-12-26.1"
+                      and hasattr(overview, "visits_csv") and hasattr(overview_data, "visits_csv"))
     if mode == "live" and not ready:
         st.warning("Organic reporting is updating. Wait for both services to finish deploying and restart the Streamlit app if this persists.")
     if mode == "live" and ready and not st.session_state.get("token"):
-        st.caption("Reporting version · " + release + (" · Overview 3" if overview_ready else " · Overview updating")
+        st.caption("Reporting version · " + release + (" · Overview 4" if overview_ready else " · Overview updating")
                    + (" · Meta 1.1" if fresh_tables and health.get("meta_reporting") == "unified-1" else ""))
     if mode == "live" and not st.session_state.get("token"):
         sign_in()
