@@ -166,4 +166,9 @@ if __name__=="__main__":
             pending(environment("META_ADS_ORGANIZATION_ID"))
         except Exception:
             print("Meta reach queue unavailable.")
+        try:
+            from backend.conversion_review import requested
+            requested(environment("META_ADS_ORGANIZATION_ID"))
+        except Exception:
+            print("Conversion review unavailable.")
     raise SystemExit(result)
