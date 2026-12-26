@@ -148,4 +148,12 @@ if __name__=="__main__":
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument("--scheduled", action="store_true")
-    raise SystemExit(scheduled() if parser.parse_args().scheduled else checkpoints())
+    scheduled_run = parser.parse_args().scheduled
+    result = scheduled() if scheduled_run else checkpoints()
+    if scheduled_run and MODE == "live":
+        try:
+            from backend.human_check import audit
+            audit()
+        except Exception:
+            print("Shopify session check unavailable.")
+    raise SystemExit(result)
