@@ -53,7 +53,12 @@ def app():
     mode = health["mode"]
     # A Streamlit hot update can retain imported Python modules from a previous
     # release. Fail closed until this entry point, renderer and API agree.
-    from frontend import organic_dashboard, marketing_overview, overview, overview_data
+    from frontend import organic_dashboard
+    from importlib import import_module
+    # Streamlit can evict a submodule while the package retains its previous attribute.
+    marketing_overview = import_module("frontend.marketing_overview")
+    overview_data = import_module("frontend.overview_data")
+    overview = import_module("frontend.overview")
     release = "organic-2026-12-15.1"
     ready = (getattr(organic_dashboard, "RENDERER_VERSION", None) == release
              and health.get("organic_policy") == release)
@@ -64,19 +69,6 @@ def app():
                 and hasattr(overview, "visits_csv") and hasattr(overview_data, "visits_csv"))
 
     api_current = health.get("overview_version") == overview_release
-    if api_current and not renderer_current():
-        # Streamlit may rerun this entry point with pre-deploy imports.
-        from importlib import reload
-        from threading import Lock
-
-        @st.cache_resource
-        def overview_reload_lock():
-            return Lock()
-
-        with overview_reload_lock():
-            if not renderer_current():
-                for module in (overview_data, overview, marketing_overview):
-                    reload(module)
     overview_ready = api_current and renderer_current()
     if mode == "live" and not ready:
         st.warning("Organic reporting is updating. Wait for both services to finish deploying and restart the Streamlit app if this persists.")
@@ -129,7 +121,7 @@ def app():
         if mode == "live" and not overview_ready:
             st.info("Overview is updating. Please try again shortly. The detailed pages are still available.")
             return
-        show_marketing_overview(base, mode)
+        marketing_overview.show_marketing_overview(base, mode)
         return
     if nav == "Organic Marketing":
         if mode=="live" and not health.get("full_reporting"):
