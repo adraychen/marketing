@@ -153,7 +153,8 @@ def test_carousel_parent_and_separate_lifetime_metrics(monkeypatch):
     with httpx.Client(transport=httpx.MockTransport(reply)) as client:
         assert instagram_sync.sync(client, "org", "", "123", "secret", "v26.0")
     metrics = save.call_args.args[-1]
-    assert requested == list(instagram.METRICS) and metrics["likes"] == 0 and metrics["shares"] == 2
+    assert requested == [*instagram.METRICS, "total_views","total_comments","total_likes","follows","profile_visits","reposts"]
+    assert metrics["likes"] == 0 and metrics["shares"] == 2
     assert "views" not in metrics and "reach" not in metrics
     assert "Graph 200" in metrics["diagnostics"]["comments"] and "secret" not in str(metrics)
     row, = content_rows([item("instagram", PARENT)], {"local": {"latest_lifetime": snapshot(14, **metrics)}}, START, END, {}, latest=True)

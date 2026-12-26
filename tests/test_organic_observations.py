@@ -48,11 +48,13 @@ def test_independent_samples_and_stale_metric_do_not_create_rate():
 
 def test_windows_do_not_invent_readings():
     windows=list(obs.windows(post(),[sample(24,views=10),sample(85,views=14)],END))
+    assert len(windows)==9
+    windows=[windows[i] for i in (2,4,5,7,8)]
     assert windows[0]["Status"]=="Exact"
     assert windows[1]["Status"].startswith("Incomplete") and windows[1]["Actual hours"]==24
     assert windows[2]["Actual hours"]==85 and "open" in windows[3]["Status"]
     assert windows[4]["Observed views"]==14
-    assert list(obs.windows(post(),[sample(25,views=55)],END))[0]["Status"]=="Unavailable"
+    assert list(obs.windows(post(),[sample(25,views=55)],END))[2]["Status"]=="Unavailable"
 
 
 def fixture(platform="Meta",**kw):
@@ -73,7 +75,7 @@ def test_shared_reports(platform,snapshots):
     assert all(k in book for k in ("Selected period","Lifetime through end","Previous content","Observation windows"))
     assert package(book,True) and package(book,False)
     if platform=="Meta":
-        assert len(report["rows"])==2 and len(report["checkpoints"])==10
+        assert len(report["rows"])==2 and len(report["checkpoints"])==18
         assert len([r for r in book["Performance summary"] if r["Platform"]=="Total reported" and r["Metric"]=="Content published" and r["Current"]==2])==1
         assert all(r["Creative match"]=="Unverified" and r["Matching copy on other platform"] for r in report["rows"])
         payload,_=reporting.evidence(report,"Citizen models","Customer acquisition")

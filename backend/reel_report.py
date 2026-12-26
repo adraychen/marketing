@@ -1,0 +1,204 @@
+"""Side-by-side lifetime evidence. No cross-provider arithmetic or imputation."""
+from collections import defaultdict
+import re
+from backend.organic_scope import MEDIA, REACH, REPORT_ZONE, utc
+from backend.organic_observations import FB, IG, VIDEO
+from backend.reel_fields import AUDIENCE,FB_EXTRA
+
+TERMS = {
+    "Views":"Displays or plays, including repeats. Instagram Media Insights views are organic. total_views includes ads and Facebook.",
+    "Viewers":"Unique media viewers under the source definition. Never sum people across posts.",
+    "Reach":"Accounts reached. Distinct from viewers and impressions.",
+    "Organic views":"Explicit non-ad segment only. CSV values are lifetime at export.",
+    "Boosted views":"Explicit boosted post segment. Other ad delivery is separate.",
+    "Combined views":"Unsplit Facebook views including any paid delivery.",
+    "Average watch":"Native source average in seconds. Percentage watched divides by duration and can exceed 100%.",
+    "Retention":"Source interval values have separate denominators. No verified seconds axis.",
+    "Completion":"Requires direct evidence of full plays with a compatible denominator.",
+    "Engagement rate":"Interactions divided by views from matched observations.",
+    "Website sessions":"Tagged GA4 visits, distinct from ad clicks.",
+    "Verified enquiries":"Logged, verified customer contacts. Messages alone do not qualify."
+}
+
+
+def registry(details, row, available):
+    fb = row["Platform"]=="Facebook"
+    for key,label in (FB if fb else IG).items():
+        state,attempt = details.get("field_status",{}).get(key,(None,None))
+        successful = next((stamp for stamp,values in reversed(details["observations"]) if label in values),None)
+        video = key in VIDEO
+        edge = "/{video-id}/video_insights" if video else "/{post-id}/insights" if fb else "/{media-id}/insights"
+        field = key
+        if fb and key in ("comments","shares","reactions"):
+            edge = "/{post-id}"
+            field = key if key=="shares" else key+".limit(0).summary(true)"
+            if state=="Reported via reactions by type":
+                edge, field = "/{post-id}/insights","post_reactions_by_type_total"
+        split = key in ("post_media_view_organic","post_media_view_paid")
+        if split or key in AUDIENCE:
+            field = "post_media_view"
+        if key=="link_clicks":
+            field = "post_clicks_by_type"
+        alt = available.get(label)
+        yield {"Platform":row["Platform"],"Account":details.get("account"),"Platform ID":row["Platform ID"],
+               "Type":row["Content type"],"Metric":label if fb or label==MEDIA else label.replace("Organic ","API "),
+               "Field":field,"Endpoint":edge,"Version":"v26.0","Period":"Lifetime",
+               "Scope":("Organic" if label in (MEDIA,"Organic video 3s views") else "Paid" if label in ("Paid views","Paid video 3s views") else "Combined") if fb else ("Organic" if key in ("views","likes","comments","total_interactions") else "Combined" if key in ("total_views","total_comments","total_likes") else "Unknown"),
+               "Breakdown":"is_from_ads" if split else "is_from_followers" if key in AUDIENCE else None,"Unit":"ms" if "(ms)" in label else "source percentage" if key=="reels_skip_rate" else "count",
+               "Permission":"pages_read_engagement / read_insights" if fb else "instagram_basic / instagram_manage_insights",
+               "Last success":successful,"Last attempt":attempt,"API result":state,"CSV comparator":alt,
+               "Status":("Both sources" if alt else "API") if successful else state or "Unverified",
+               "Reference":"https://developers.facebook.com/docs/"+("graph-api/reference/insights/" if fb else "instagram-platform/reference/instagram-media/insights/")}
+
+
+def build(report, details, batches, corrections, f, delivery=None):
+    items = {r["Content ID"]:r for r in (report["rows"] if f.latest and f.snapshots else report["lifetime_rows"])
+             if r["Platform"] in ("Facebook","Instagram")}
+    history, source, retention, comparison, metrics, result = [],[],[],[],[],[]
+    by_id = defaultdict(list)
+    for b in batches:
+        if f.platform not in ("All Organic","Meta",b["platform"].title()):
+            continue
+        history.append({"Batch":str(b["batch"]),"Platform":b["platform"],"Account":b["account"],
+                        "Export":b["preset"],"Lifetime as of":b["observed"],"Source timezone":b["zone"],
+                        "Imported":b["imported"],"Reversed":b["reversed"],"Rows":len(b["records"]),
+                        "Unmatched":sum(not x["item"] for x in b["records"])})
+        for metric in ("Views","Views from Organic posts","Views from Boosted posts"):
+            reported=[x["values"][metric] for x in b["records"] if metric in x["values"]]
+            history[-1]["File "+metric]=sum(reported) if reported else None
+            history[-1][metric+" coverage"]=f"{len(reported)}/{len(b['records'])}"
+        if b["reversed"] or (not (f.latest and f.snapshots) and b["observed"].astimezone(REPORT_ZONE).date()>f.end):
+            continue
+        for x in b["records"]:
+            if x["item"] in items:
+                by_id[x["item"]].append((b,x))
+    for item,r in items.items():
+        fb = r["Platform"]=="Facebook"
+        info = details[item]
+        identity = {k:r.get(k) for k in ("Platform","Platform ID")}
+        observed = {}
+        for stamp,data in info["observations"]:
+            for label,value in data.items():
+                observed[label] = (value,stamp)
+        mapping = ({"Combined views":"Views","Combined unique viewers":"Viewers",MEDIA:"Views from Organic posts",
+                    "Combined reactions":"Reactions","Combined comments":"Comments","Combined shares":"Shares",
+                    "Combined average watch time (ms)":"Average Seconds viewed","Combined watch time (ms)":"Seconds viewed"}
+                   if fb else {MEDIA:"Views",REACH:"Reach","Likes / Reactions":"Likes","Comments":"Comments","Shares":"Shares","Saves":"Saves"})
+        values, times = {},{}
+        for b,x in by_id[item]:
+            key = {**identity,"CSV post":x["post"],"Batch":str(b["batch"]),"CSV observed":b["observed"]}
+            fields = {}
+            for field,v in x["values"].items():
+                if " at interval " in field:
+                    name,index = field.rsplit(" at interval ",1)
+                    retention.append({**key,"Denominator":name,"Interval index":int(index),"Source value":v})
+                else:
+                    fields[field]=v
+                    values.setdefault(field,v)
+                    times.setdefault(field,b["observed"])
+            source.append({**key,"Source publication":x["published"],"Scope":"Lifetime · unsplit unless specified",**fields})
+            for label,field in mapping.items():
+                if field not in fields:
+                    continue
+                a,t = observed.get(label,(None,None))
+                if "(ms)" in label and a is not None:
+                    a /= 1000
+                v=fields[field]
+                comparable = fb and a is not None and utc(t)==b["observed"] and field=="Views"
+                comparison.append({**key,"Metric":field,"API":a,"API UTC":t,"CSV":v,
+                    "Absolute difference":abs(v-a) if comparable else None,
+                    "Difference %":100*(v-a)/a if comparable and a else None,
+                    "Status":"Missing API" if a is None else "Scope unverified" if not fb else
+                    "Different timestamps" if utc(t)!=b["observed"] else "Definition unverified" if not comparable else
+                    "Conflict" if a!=v else "Matched"})
+        retention.extend({**identity,**x} for x in info.get("graphs",[]))
+        metrics.extend(registry(info,r,{k:v for k,v in mapping.items() if v in values}))
+        avg = "Combined average watch time (ms)" if fb else "API average (ms)"
+        total = "Combined watch time (ms)" if fb else "API total (ms)"
+        def seconds(k):
+            return observed[k][0]/1000 if k in observed else None
+        duration = values.get("Duration (sec)") or None
+        csv_avg = values.get("Average Seconds viewed")
+        three = values.get("3-second video views")
+        ads = {(p["Account ID"],p["Ad ID"]):p for p in report["linked"] if p["Platform"]==r["Platform"] and p["Platform ID"]==r["Platform ID"]}
+        costs = [a["Paid spend CAD"] for a in ads.values() if a.get("Paid spend CAD") is not None]
+        tags = corrections.get(item,{})
+        caption = r.get("Full caption") or ""
+        product = re.search(r"\b(tsuyosa|skyhawk|promaster(?: dive| land)?|tsuki[- ]yomi|calendrier|attesa|zenshin|series 8|axiom|corso)\b",caption,re.I)
+        row = {**identity,"Content":r["Content"],"Type":r["Content type"],"Collection":tags.get("collection") or (product[0].title() if product else "Unknown"),
+               "Creative":tags.get("creative") or r["Content type"],"CTA / themes":r.get("Caption themes"),
+               "Reference candidate":r.get("Citizen reference"),"Publication UTC":r.get("Publication date (UTC)"),
+               "Age (days)":r.get("Age at observation (days)"),"Duration (s)":duration,
+               "API combined views":r.get("Combined views") if fb else None,
+               "API organic views":r.get(MEDIA),"API paid views":r.get("Paid views"),
+               "IG all surfaces incl ads":r.get("IG total views (all surfaces)"),
+               "API viewers":r.get("Combined unique viewers"),"IG API reach":None if fb else r.get(REACH),
+               "CSV organic views":values.get("Views from Organic posts") if fb else None,
+               "CSV boosted views":values.get("Views from Boosted posts") if fb else None,
+               "CSV unsplit views":values.get("Views"),"CSV viewers":values.get("Viewers"),"CSV reach":values.get("Reach"),
+               "CSV 3s views":three,"CSV 3s view ratio %":100*three/values["Views"] if fb and three is not None and values.get("Views") and times["Views"]==times["3-second video views"] else None,
+               "API average (s)":seconds(avg),"API total (s)":seconds(total),"CSV average (s)":csv_avg,"CSV total (s)":values.get("Seconds viewed"),
+               "API watched % (derived)":100*seconds(avg)/duration if duration and avg in observed else None,
+               "CSV watched % (derived)":100*csv_avg/duration if duration and csv_avg is not None else None,
+               "Completion %":None,"CSV follows":values.get("Follows"),
+               "Promotion evidence":"Linked ad in period" if ads else "Boosted lifetime" if fb and values.get("Views from Boosted posts") else "Unknown",
+               "Period spend CAD":sum(costs) if costs and len(costs)==len(ads) else None,
+               "API views UTC":observed.get("Combined views" if fb else MEDIA,(None,None))[1],
+               "API average UTC":observed.get(avg,(None,None))[1],"CSV views as of":times.get("Views"),
+               "CSV organic as of":times.get("Views from Organic posts"),"CSV average as of":times.get("Average Seconds viewed"),
+               "Quality":"Separate lifetime readings" if values else "API only",
+               **{k:r.get(k) for k in ("URL","Likes / Reactions","Combined reactions","Combined comments","Combined shares","Comments","Shares","Saves","Engagement rate","Tagged sessions","Verified organic enquiries","Shopify orders","Shopify revenue")}}
+        days=(delivery or {}).get(row["Platform ID"],[])
+        boosts=[day for day,boost in days if boost]
+        if days:
+            row["First observed delivery"]=min(d for d,_ in days)
+            row["Last observed delivery"]=max(d for d,_ in days)
+        if boosts:
+            row["Promotion evidence"]="Boost delivery at cutoff" if max(boosts)==f.end else "Previously boosted"
+        row["Period spend basis"]="Selected dates · exact ad links"
+        if fb:
+            row.update({name:r.get(name) for name in (*AUDIENCE.values(),*FB_EXTRA.values())})
+        if not fb:
+            from backend.reel_fields import SUPPLEMENT
+            row.update({name:r.get(name) for name in SUPPLEMENT.values()})
+        result.append(row)
+    groups=defaultdict(list)
+    for row in result:
+        for field in ("Collection","Creative","CTA / themes","Promotion evidence"):
+            groups[row["Platform"],field,row.get(field) or "Unknown"].append(row)
+    summary=[]
+    from statistics import median
+    for (platform,field,name),rows in groups.items():
+        entry={"Platform":platform,"Dimension":field,"Group":name,"Sample":len(rows),
+               "Caution":"Small sample" if len(rows)<5 else "Check age and delivery before comparing"}
+        for key in ("API organic views","CSV organic views","CSV boosted views",
+                    "API combined views","API watched % (derived)","CSV watched % (derived)","CSV 3s view ratio %","Period spend CAD"):
+            readings=[r[key] for r in rows if r.get(key) is not None]
+            entry["Median "+key]=median(readings) if readings else None
+            entry[key+" n"]=len(readings)
+        summary.append(entry)
+    for row in result:
+        row["Source basis"]="Lifetime through observation · outcomes in selected period"
+    return {"Creative comparisons":summary,"Distribution":result,"Reel performance":[r for r in result if "reel" in r["Type"].lower()],
+            "Business Suite lifetime":source,"Retention intervals":retention,"CSV batches":history,
+            "Source reconciliation":comparison,"API metric registry":metrics,
+            "Definitions":[{"Metric":k,"Definition":v} for k,v in TERMS.items()]}
+
+def qualify(report):
+    """Reach is estimated. Keep its scope separate from organic views."""
+    for group in ("rows","period","old","lifetime_rows","timeline","checkpoints","coverage",
+                  "observed_summary","products","formats","themes","linked","platforms","previous"):
+        for r in report.get(group,[]):
+            if r.get("Platform")!="Instagram":
+                continue
+            for key in list(r):
+                target = key.replace(REACH,"IG reach (scope unknown)")
+
+                if target!=key:
+                    r[target]=r.pop(key)
+            if r.get("Metric")==REACH:
+                r["Metric"]="IG reach (scope unknown)"
+            if "Performance scope" in r:
+                r["Engagement rate definition"]="Organic interactions / organic API views from matched observations."
+                r["Performance scope"]="Instagram organic views · separate all-surface totals"
+                r["Visibility definition"]="Media Insights views exclude ad interactions. CSV and all-surface metrics are separate."

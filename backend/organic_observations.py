@@ -1,4 +1,5 @@
 """Measure net counter movement only over observed spans, never backcast."""
+from backend.reel_fields import IG_TIME, SUPPLEMENT, FB_EXTRA, AUDIENCE
 from collections import defaultdict
 from datetime import datetime, time, timedelta, timezone
 from statistics import median
@@ -15,9 +16,16 @@ FB = {FB_VIEW: MEDIA, "post_media_view": "Combined views", "post_media_view_paid
       "link_clicks": "Combined link clicks", "total_interactions": "Combined interactions"}
 VIDEO = {"fb_reels_total_plays":"Combined Reel plays", "post_video_view_time":"Combined watch time (ms)",
          "post_video_avg_time_watched":"Combined average watch time (ms)"}
+VIDEO.update(FB_EXTRA)
 FB.update(VIDEO)
+FB.update(AUDIENCE)
 NON_ADDITIVE = {REACH, "Combined unique viewers", "Combined average watch time (ms)"}
-WINDOWS = (24, 72, 168, 720)
+IG.update(IG_TIME)
+IG.update(SUPPLEMENT)
+NON_ADDITIVE.update(SUPPLEMENT.values())
+NON_ADDITIVE.update(FB_EXTRA.values())
+NON_ADDITIVE.add("API average (ms)")
+WINDOWS = (1, 6, 24, 48, 72, 168, 336, 720)
 OBJECTIVES = {
     "Awareness": "Organic views, combined views, unique reach and impressions are separate. Never sum reach.",
     "Engagement": "Interactions / views from matched observations. Facebook combined includes paid.",
@@ -42,9 +50,15 @@ def observations(source, history, end):
                 and not row.get("test") and not raw.get("test") and row.get("period","lifetime")=="lifetime"
                 and raw.get("source")=="Facebook Graph API"
                 and raw.get("period")=="lifetime" and raw.get("object_type")=="post"):
-            for field in VIDEO:
+            for field in (*VIDEO,*AUDIENCE):
                 if measurement(raw.get(field)) and raw.get("availability",{}).get(field)=="Reported":
                     values[field] = raw[field]
+        if (source=="instagram" and row.get("api_version")=="v26.0" and raw.get("source")=="Instagram Graph API"
+                and raw.get("period")=="lifetime" and not row.get("test") and not raw.get("test")
+                and row.get("period","lifetime")=="lifetime" and row.get("platform",source)==source and raw.get("object_type","media")=="media"):
+            for field in (*IG_TIME,*SUPPLEMENT):
+                if raw.get("availability",{}).get(field)=="Reported" and measurement(raw.get(field)):
+                    values[field]=raw[field]
         if values:
             result.append((stamp.isoformat(), {labels[k]: v for k, v in values.items() if k in labels}))
     return sorted(result, key=lambda r: r[0])
@@ -180,7 +194,7 @@ def windows(row, samples, end):
                   "Exact" if stamp==target else "Incomplete · observed before boundary")
         if hours and target and target>=cutoff:
             status = "Incomplete · window still open at cutoff"
-        yield {"Window": {24:"24 hours",72:"72 hours",168:"7 days",720:"30 days",None:"Lifetime"}[hours],
+        yield {"Window": {1:"1 hour",6:"6 hours",48:"48 hours",336:"14 days",24:"24 hours",72:"72 hours",168:"7 days",720:"30 days",None:"Lifetime"}[hours],
                "Status":status, "Target UTC":target.isoformat() if target else None,
                "Observed UTC":stamp.isoformat() if stamp else None,
                "Actual hours":(stamp-pub).total_seconds()/3600 if stamp and pub else None,

@@ -26,6 +26,7 @@ def sync(client, org, page, identifier, token, version, fallback=None):
         identifier, items, token = instagram.authorized_read(token, fallback, discover)
         with database() as cur:
             repo.write_items(cur, org, "instagram", identifier, items)
+            repo.metric_cooldown(client,cur,org,"instagram",identifier,version)
             stored = repo.read_items(cur, org, "instagram", identifier)
         repo.sync_status(org, "instagram", "succeeded", len(items))
     except (ContentError, httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
@@ -37,9 +38,11 @@ def sync(client, org, page, identifier, token, version, fallback=None):
         metrics = instagram.insights(client, item["external_id"], token, version, item["data"].get("content_type"))
         states = metrics["availability"]
         reported = any(s == "Reported" for s in states.values())
-        incomplete |= any(s != "Reported" for s in states.values())
+        # Optional discovery fields do not invalidate the core feed.
+        from backend.reel_fields import SUPPLEMENT
+        incomplete |= any(s != "Reported" for k,s in states.items() if k not in SUPPLEMENT)
         for key, state in states.items():
-            if state != "Reported":
+            if state != "Reported" and key not in SUPPLEMENT:
                 reason = metrics.get("diagnostics", {}).get(key, state)
                 first_issue = first_issue or f"{key} — {reason}. Check Instagram Insights access or retry after processing."
         # Preserve last successful data when the entire request is denied or fails.

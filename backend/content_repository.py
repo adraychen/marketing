@@ -312,3 +312,20 @@ def linked_entities(org, slug):
             where l.organization_id=%s and l.campaign_slug=%s order by name
         """, (org, slug))
         return {"products": products, "ads": cur.fetchall()}
+
+def metric_cooldown(client,cur,org,source,account,version):
+    """Suppress explicit unsupported results for this object/version for seven days."""
+    if not hasattr(cur,"execute") or not hasattr(client,"get"):
+        return
+    cur.execute("""select distinct external_id,data->>'video_id' as video,field.key
+        from marketing_content_metric_snapshots s join marketing_content_items i
+        on i.organization_id=s.organization_id and i.id=s.item_id
+        cross join lateral jsonb_each_text(s.metrics->'availability') field
+        where s.organization_id=%s and i.source=%s and i.source_account=%s
+        and s.api_version=%s and s.observed_at>=now()-interval '7 days'
+        and field.value='Unsupported metric'""",(org,source,account,version))
+    client.meta_cooldown={}
+    for row in cur.fetchall():
+        for key in (row["external_id"],row["video"]):
+            if key:
+                client.meta_cooldown.setdefault(key,set()).add(row["key"])

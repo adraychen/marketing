@@ -1,8 +1,18 @@
 # Organic Marketing
 
-## Local revision awaiting approval · December 19, 2026
+## Business Suite and Reel reporting · December 25, 2026 Toronto
 
-Baseline [8ce8935](https://github.com/adraychen/marketing/commit/8ce89356490372b362d2343444f258b834ccb05c) is the verified multi-account production release. The following changes are local. They supersede older reporting guidance below for the shared organic page only.
+Migration `20261226000100_meta_suite.sql` adds two private RLS tables. The server scopes every query by organization. Admin-only actions use `/orgs/{org}/content/suite/{action}`. The existing hourly cron now reads one recent discovery page per platform without deactivating older records. Full daily discovery remains authoritative. Target windows are 1, 6, 24, 48, 72, 168, 336 and 720 hours, then lifetime. Existing snapshots record actual readings only. Explicit unsupported metrics have a seven-day per-object cooldown.
+
+Select Meta, Published during selected dates, Lifetime Performance and Latest available to compare a December 1–24 publication cohort with exports obtained on December 25. Through-end mode excludes later files. Open Business Suite in Organic Marketing for a UTF-8 lifetime post CSV. Choose the source publication timezone and enter the export instant including offset. Check matched IDs and preview before import. Reverse or restore a batch by ID. The original Okoo downloads use Pacific publication time (confirmed by UTC API timestamps) and file modification time as an export proxy. Facebook Page 61596020173678 maps to 1448087135051498 through matching compound IDs and verified Reel URLs. The December 8 photo with ID 122118569349534005 is unmatched. Never match by caption. Initial detailed Facebook batch has 12 rows, 124 organic views and zero boosted views. Instagram has 7 exact matches. No raw CSV, login data or customer data is committed.
+
+Use the Distribution worksheet for a single lifetime row per content item. Business Suite lifetime and Retention intervals are evidence by batch. Do not add overlapping rows. The API registry reflects observed results, not guaranteed support. Reach and viewers remain distinct. Marketing API delivery data and store orders retain their existing attribution gates. Advertising dates describe observed activity only. Missing links do not prove a post was never promoted. Compare Reels in the AI selector and inspect age, sample sizes and native watch times before acting.
+
+[Instagram Media Insights](https://developers.facebook.com/documentation/instagram-platform/reference/instagram-media/insights) documents organic views and all-surface total_views. [Page insights](https://developers.facebook.com/docs/graph-api/reference/insights/) documents separate ad and follower splits. [Video insights](https://developers.facebook.com/docs/graph-api/reference/video/video_insights/) distinguishes Reel segments and conventional video intervals. Business Suite CSV interval duration remains unverified.
+
+## Previous release · December 19, 2026
+
+Baseline [8ce8935](https://github.com/adraychen/marketing/commit/8ce89356490372b362d2343444f258b834ccb05c) is the verified multi-account production release. The following changes shipped in 131f4b1 and 8cab7e3. They supersede older reporting guidance below for the shared organic page only.
 
 - The Meta selector in `frontend/organic_report.py` uses the same endpoint as Facebook and Instagram. Count publications independently by platform. A long matching caption within one day indicates shared copy only. Do not deduplicate creatives without verified media identity.
 - `backend/reporting.py` selects tenant-scoped evidence. `backend/organic_observations.py` verifies each reading through the Toronto cutoff. Existing counters use the first and last valid in-range observation. New publications use the reported count through the observed instant. Endpoints do not represent complete calendar days. A lower endpoint is unavailable. Intermediate corrections are flagged. Never sum successive snapshots, distinct reach, or combined and paid views.

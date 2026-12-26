@@ -177,6 +177,7 @@ def post_insights(client, org, page, token, version):
         return finish(org, "facebook_insights", "skipped", message="Check CONTENT_META_PAGE_ID, CONTENT_META_PAGE_ACCESS_TOKEN and CONTENT_META_API_VERSION.")
     today = datetime.now(ZoneInfo(environment("CONTENT_SNAPSHOT_TIMEZONE", "America/Toronto"))).date()
     with database() as cur:
+        repo.metric_cooldown(client,cur,org,"facebook",page,version)
         posts = repo.read_items(cur, org, "facebook", page)
     if not posts:
         return finish(org, "facebook_insights", "skipped", message="No published posts discovered.")

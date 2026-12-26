@@ -40,7 +40,7 @@ async def invalid_request(_request, _exc):
 
 @app.get("/health")
 def health():
-    return {"mode": MODE, "organic_policy": POLICY_VERSION, "overview_version": "overview-2026-12-17.1",
+    return {"suite_reporting": 1, "mode": MODE, "organic_policy": POLICY_VERSION, "overview_version": "overview-2026-12-17.1",
             "meta_reporting": "unified-1", "full_reporting": 1, "review_ai": MODE == "live" and review_ai_enabled()}
 
 
@@ -702,6 +702,12 @@ def organic_analysis(org: str, filters: reporting.Organic, level: str, objective
         instructions = meta_analysis.INSTRUCTIONS + (
             " The dashboard supplies dates and historical sample totals separately. Omit calendar dates."
             " Never infer trends from differently sampled totals or compare combined views with organic views."
+            " IG Media Insights views are organic. IG total_views includes ad and Facebook delivery. Watch scope is unknown. Never infer organic from followers or ad status."
+            " Keep CSV and API separate. Do not compute ratios with partial or mismatched samples."
+            " For Reels compare similar ages and durations, cite sample sizes and numerical evidence."
+            " Distinguish hypotheses from observations. No winners from small samples or unequal spend."
+            " Recommend the next product, opening, format, duration and CTA experiment where supported."
+            " Watched percentage is not completion or retention. Never infer seconds from interval indices."
             " Always call unsplit Facebook views combined (paid and organic). Never present these as organic-only,"
             " even in headlines. Do not combine them with Instagram views. Observation spans are not full days."
         )
@@ -715,3 +721,14 @@ def organic_analysis(org: str, filters: reporting.Organic, level: str, objective
         raise HTTPException(422,str(exc)) from None
     except ReviewAIError:
         raise HTTPException(503,"Analysis unavailable. Stored performance remains available.") from None
+
+@app.post("/orgs/{org}/content/suite/{action}")
+def suite_action(org: str, action: str, payload: dict, membership=Depends(member)):
+    import csv
+    from backend import suite
+    if MODE!="live" or membership["role"]!="admin":
+        raise HTTPException(403,"Organization admin required.")
+    try:
+        return suite.manage(org,action,payload)
+    except (ValueError,KeyError,AttributeError,TypeError,csv.Error,OverflowError):
+        raise HTTPException(422,"Check the account, lifetime export, numeric fields, IDs and timestamps.") from None

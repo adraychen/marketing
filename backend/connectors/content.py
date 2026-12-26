@@ -14,9 +14,11 @@ SHOPIFY_VERSION = "2026-10"
 META_METRICS = ("post_media_view", "post_total_media_view_unique", "post_clicks", "post_clicks_by_type")
 NO_NON_AD_BUCKET = "No explicit non-ad bucket returned"
 META_VIDEO_METRICS = ("total_video_views", "total_video_view_total_time", "total_video_avg_time_watched",
+                      "total_video_views_unique","total_video_views_organic","total_video_views_paid",
                       "total_video_retention_graph", "total_video_60s_excludes_shorter_views")
 META_REEL_METRICS = ("fb_reels_total_plays", "post_video_view_time", "post_video_avg_time_watched",
-                     "post_video_likes_by_reaction_type")
+                     "post_video_likes_by_reaction_type","blue_reels_play_count","fb_reels_replay_count",
+                     "post_video_followers","post_video_retention_graph")
 
 
 class ContentError(Exception):
@@ -364,7 +366,8 @@ def facebook_video_reference(url):
     return None, None
 
 
-def facebook_posts(client, page, token, version):
+def facebook_posts(client, page, token, version, *, recent=False):
+    seen=set()
     endpoint = f"https://graph.facebook.com/{version}/{page}/published_posts"
     headers = {"Authorization": f"Bearer {token}"}
     params = {"fields": "id,message,created_time,permalink_url,"
@@ -412,7 +415,13 @@ def facebook_posts(client, page, token, version):
         paging = body.get("paging", {})
         if not paging.get("next"):
             return
-        params["after"] = paging["cursors"]["after"]
+        if recent:
+            return
+        cursor = (paging.get("cursors") or {}).get("after")
+        if not cursor or cursor in seen or len(seen)>=1000:
+            raise ContentError("Incomplete Facebook pagination.")
+        seen.add(cursor)
+        params["after"] = cursor
 
 
 def facebook_reader(client, token, states, diagnostics=None):
@@ -442,8 +451,14 @@ def facebook_reader(client, token, states, diagnostics=None):
             if diagnostics is not None:
                 diagnostics[key] = diagnostics[halted]
             return {}
+        if key in getattr(client, "meta_cooldown", {}).get(url.split("/")[-2 if "metric" in params else -1], set()):
+            return issue(key, "Unsupported metric (cached)")
         try:
             response = client.get(url, headers=headers, params=params)
+            if response.status_code in (502,503,504):
+                import time
+                time.sleep(0.5)
+                response = client.get(url, headers=headers, params=params)
         except httpx.TimeoutException:
             result = issue(key, "API request failure")
             if diagnostics is not None:
@@ -559,7 +574,7 @@ def facebook_metrics(client, post, token, version, *, availability=None, video_i
             if value == {}:
                 continue
             if count_value(value) or (isinstance(value, dict) and metric in {
-                    "post_media_view", "post_clicks_by_type", "post_video_likes_by_reaction_type", "total_video_retention_graph"}):
+                    "post_media_view", "post_clicks_by_type", "post_video_likes_by_reaction_type", "total_video_retention_graph","post_video_retention_graph"}):
                 results[metric] = value
                 states[metric] = "Reported"
                 break
@@ -595,4 +610,24 @@ def facebook_metrics(client, post, token, version, *, availability=None, video_i
             break
         else:
             states[split] = NO_NON_AD_BUCKET
+    if version=="v26.0" and content_type=="reel":
+        key="follower_distribution"
+        audience=read(f"{endpoint}/insights",{"metric":"post_media_view","period":"lifetime",
+                                            "breakdown":"is_from_followers"},key)
+        for entry in audience.get("data",[]):
+            if not isinstance(entry,dict) or entry.get("name")!="post_media_view" or entry.get("period","lifetime")!="lifetime":
+                continue
+            total=entry.get("total_value")
+            groups=total.get("breakdowns") if isinstance(total,dict) else None
+            for group in groups if isinstance(groups,list) else []:
+                if not isinstance(group,dict) or group.get("dimension_keys")!=["is_from_followers"]:
+                    continue
+                for value in group.get("results") or []:
+                    if not isinstance(value,dict) or not count_value(value.get("value")):
+                        continue
+                    dims=value.get("dimension_values")
+                    field="follower_views" if dims==["true"] else "non_follower_views" if dims==["false"] else None
+                    if field:
+                        results[field]=value["value"]
+                        states[field]=states[key]="Reported"
     return results

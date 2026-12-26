@@ -54,10 +54,26 @@ def show(base,org_id,can_edit):
     kinds=a.multiselect("Content type",sorted({v[1] for v in options.values()}))
     ids=b.multiselect("Organic content",[k for k,v in options.items() if not kinds or v[1] in kinds],
                       format_func=lambda k:options[k][0]+" · "+k[:8])
+    selection={}
+    if report.get("suite",{}).get("Distribution"):
+        population=report["suite"]["Distribution"]
+        with st.expander("Collection, creative and promotion filters"):
+            for col,field in zip(st.columns(3),("Collection","Creative","Promotion evidence")):
+                selected=col.multiselect(field,sorted({r[field] for r in population}))
+                if selected:
+                    selection[field]=selected
+        if selection:
+            chosen={(r["Platform"],r["Platform ID"]) for r in population if all(r[k] in v for k,v in selection.items())}
+            ids=[r["Content ID"] for r in report["rows"] if (r["Platform"],r["Platform ID"]) in chosen
+                 and (not ids or r["Content ID"] in ids) and (not kinds or r["Content type"] in kinds)]
+            if not ids:
+                st.info("No matching publications.")
+                return
     if kinds or ids:
         filters.update(kinds=kinds,ids=ids)
         report=read()
     scope=report["scope"]
+    scope.update(selection)
     previous="Lifetime · no previous period" if lifetime else f"Previous {scope['previous_start']} – {scope['previous_end']}"
     st.caption(f"{start} – {end} · {previous} · America/Toronto · CAD")
     st.caption(f"Account and website activity by source date. Social post detail · {scope['social_detail']} · {scope['cutoff']}")
@@ -101,6 +117,9 @@ def show(base,org_id,can_edit):
     if not lifetime:
         with st.expander("Previous-period comparisons"):
             views.table([r for r in kpis if r["Current"] is not None or r["Previous"] is not None])
+    if report.get("suite"):
+        from frontend import reels
+        reels.show(report,route,can_edit)
     st.subheader("Detailed performance")
     st.caption("Combined includes paid delivery. Period counters show observed net changes only, from publication or the first observation in range. Partial spans exclude unobserved time. Website and enquiry dates follow the selected period.")
     detail=ordered_rows(rows)
@@ -218,4 +237,5 @@ def build_sheets(report,daily,kpis=None,detail=None):
                        "Traffic and enquiries":[{k:r.get(k) for k in ("Platform","Platform ID","Content","Tagged sessions",
                             "Verified organic enquiries","Qualified leads","Organic messaging conversations","Shopify orders","Shopify revenue")}
                             for r in report["period"]]})
+    sheets.update(report.get("suite",{}))
     return sheets

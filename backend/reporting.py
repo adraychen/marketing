@@ -12,7 +12,7 @@ from backend import content_repository, facebook_analytics, commerce
 def history(org, first, end, latest=False):
     from backend.overview_samples import extra_samples
     with database() as cur:
-        cur.execute("""select id,source,external_id,data,published_at from marketing_content_items
+        cur.execute("""select id,source,source_account,external_id,data,published_at from marketing_content_items
                       where organization_id=%s and source in ('facebook','instagram','shopify')
                       and (published_at is null or (published_at at time zone 'America/Toronto')::date<=%s)""",(org,end))
         items = cur.fetchall()
@@ -34,9 +34,27 @@ def history(org, first, end, latest=False):
         history=[r for r in observations[k] if not item["published_at"] or r["observed_at"]>=item["published_at"]]
         details[str(k)] = projected_details(dict(source=item["source"],daily=daily[k],metadata=metadata,history=history,
                                                 snapshots=[],links=[]),end)
+        details[str(k)]["account"]=item["source_account"]
         details[str(k)]["observations"] = obs.observations(item["source"], history, date.max if latest else end)
         # Include only reviewed statuses, never raw Graph diagnostics or response bodies.
         statuses={}
+        graphs={}
+        details[str(k)]["graphs"]=[]
+        if item["source"]=="facebook":
+            for sample in history:
+                raw=sample.get("metrics") or {}
+                if (sample.get("api_version")!="v26.0" or raw.get("test") or raw.get("period")!="lifetime"
+                        or raw.get("source")!="Facebook Graph API" or (not latest and local_day(sample["observed_at"])>end)):
+                    continue
+                for field in ("post_video_retention_graph","total_video_retention_graph"):
+                    data=raw.get(field)
+                    if field in graphs or not isinstance(data,dict) or raw.get("availability",{}).get(field)!="Reported":
+                        continue
+                    graphs[field]=True
+                    for index,v in data.items():
+                        if str(index).isdecimal() and len(str(index))<6 and obs.measurement(v):
+                            details[str(k)]["graphs"].append({"API observed":sample["observed_at"],"Denominator":field,
+                                                             "Interval index":int(index),"Source value":v})
         for observation in history:
             if local_day(observation["observed_at"])>end or observation.get("api_version")!="v26.0":
                 continue
@@ -270,11 +288,28 @@ def organic(org,f):
     current=optional("Commerce",lambda:commerce.summary(org,f.start,f.end,organic_daily=True),{})
     prior={} if f.lifetime else optional("Previous commerce",lambda:commerce.summary(org,before,until,organic_daily=True),{})
     linked=optional("Paid comparison",lambda:meta_performance.report(org,meta_performance.Filters(start=f.start,end=f.end))["linked"],[])
-    return project(f,catalog,details,page,current,prior,linked,errors)
+    result=project(f,catalog,details,page,current,prior,linked,errors)
+    if f.platform in ("All Organic","Facebook","Instagram","Meta"):
+        from backend import suite,reel_report
+        batches,labels=([],{})
+        try:
+            batches,labels=suite.load(org)
+        except Error:
+            result["errors"].append("Business Suite imports unavailable")
+        try:
+            delivery=suite.promotions(org,f.end)
+        except (Error,ValueError,TypeError):
+            delivery={}
+            result["errors"].append("Promotion history unavailable")
+        result["suite"]=jsonable_encoder(reel_report.build(result,details,batches,labels,f,delivery))
+        from backend.reel_report import qualify
+        qualify(result)
+        result["version"]=sha256(json.dumps(result,default=str,sort_keys=True).encode()).hexdigest()
+    return result
 
 
-COMPARISONS = ("Platforms","Individual content","Content formats","Citizen models","Caption themes","Promotion candidates","Original vs paid")
-FIELDS = ("Content published",MEDIA,VIDEO,REACH,IMPRESSIONS,"Likes / Reactions","Comments","Shares","Saves",
+COMPARISONS = ("Platforms","Reels","Individual content","Content formats","Citizen models","Caption themes","Promotion candidates","Original vs paid")
+FIELDS = ("Content published","IG reach (scope unknown)",MEDIA,VIDEO,REACH,IMPRESSIONS,"Likes / Reactions","Comments","Shares","Saves",
           "Total engagements","Organic account interactions","Engagement rate","Link clicks","Website sessions",
           "Tagged sessions","Verified organic enquiries","Shopify orders","Shopify revenue","GA4 purchases",
           "Google organic search clicks","Qualified leads","Newsletter sign-ups","New customers")
@@ -287,6 +322,21 @@ def evidence(report,level,objective):
     scope=report["scope"]
     labels={}
     samples=[]
+    if level=="Reels":
+        items=[]
+        reels=report.get("suite",{}).get("Reel performance",[])
+        if len(reels)>40:
+            raise ValueError("Filter to 40 or fewer Reels.")
+        for i,r in enumerate(reels,1):
+            alias=f"Reel {i}"
+            labels[alias]=r["Content"]
+            items.append({"alias":alias,"platform":r["Platform"],"format":r["Creative"],
+                          "collection":r["Collection"],"themes":r["CTA / themes"],
+                          "values":{k:v for k,v in r.items() if isinstance(v,(int,float))}})
+        if not items:
+            raise ValueError("No measured Reels for this selection.")
+        return {"scope":{"basis":"Lifetime at observation. Spend and business outcomes use selected dates."},
+                "objective":objective,"comparison":level,"sections":SECTIONS,"items":items},labels
     records=report["platforms"] if level=="Platforms" else report["linked"] if level=="Original vs paid" else report["rows"]
     if level in ("Citizen models","Caption themes","Promotion candidates"):
         records = [r for r in report["period"] if r["Platform"] in ("Facebook","Instagram")]

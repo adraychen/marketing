@@ -1,4 +1,4 @@
-"""Optional hourly checkpoint job for already discovered public posts.
+"""Hourly discovery of recent posts and age-based checkpoints.
 
 Daily discovery and lifetime sync continue in content_jobs. Run just before target
 ages, recording actual collection times even if the counters have not changed.
@@ -13,7 +13,7 @@ from backend.config import MODE
 from backend.content_jobs import environment
 from backend import content_repository as repo
 from backend.connectors import instagram
-from backend.connectors.content import ContentError, facebook_metrics, facebook_video_reference
+from backend.connectors.content import facebook_posts, ContentError, facebook_metrics, facebook_video_reference
 from backend.organic_observations import WINDOWS, observations
 from backend.organic_scope import REPORT_ZONE, utc
 from backend.repositories import database
@@ -47,13 +47,30 @@ def read(client, source, item, version, credential):
 def collect(client, org, source, account, credential, version):
     if not credential or not re.fullmatch(r"[0-9]+",account or ""):
         return 0, 1
+    # First page only. A partial catalog must never deactivate older posts.
+    from psycopg2.extras import Json
+    discover = instagram.media if source=="instagram" else facebook_posts
+    failures = 0
+    try:
+        recent=list(discover(client,account,credential,version,recent=True))
+        with database() as cur:
+            for row in recent:
+                stamp=utc(row.get("published_at"))
+                if stamp and datetime.now(timezone.utc)-timedelta(hours=7)<=stamp<=datetime.now(timezone.utc):
+                    cur.execute("""insert into marketing_content_items
+                        (organization_id,source,source_account,external_id,title,url,published_at,data)
+                        values (%s,%s,%s,%s,%s,%s,%s,%s) on conflict do nothing""",
+                        (org,source,account,row["external_id"],row["title"],row["url"],stamp,Json(row["data"])))
+    except (ContentError,httpx.HTTPError,ValueError,KeyError,TypeError):
+        failures=1
     with database() as cur:
+        repo.metric_cooldown(client,cur,org,source,account,version)
         items = repo.read_items(cur,org,source,account)
         cur.execute("""select item_id,max(observed_at) as last from marketing_content_metric_snapshots
                        where organization_id=%s and observed_at >= now()-interval '1 hour'
                        group by item_id""",(org,))
         last = {r["item_id"]:r["last"] for r in cur.fetchall()}
-    imported = failed = 0
+    imported, failed = 0, failures
     for item in items:
         if not due(item["published_at"],datetime.now(timezone.utc),last.get(item["id"])):
             continue

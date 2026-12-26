@@ -27,7 +27,7 @@ def account(client, page, token, version):
     return identifier
 
 
-def media(client, identifier, token, version):
+def media(client, identifier, token, version, *, recent=False):
     states, seen = {}, set()
     read = facebook_reader(client, token, states)
     params = {"fields": "id,caption,media_type,media_product_type,permalink,timestamp", "limit": 100}
@@ -45,7 +45,7 @@ def media(client, identifier, token, version):
                    "data": {"content_type": kind, "message": row.get("caption"), "instagram_account_id": identifier,
                             "media_product_type": row.get("media_product_type")}}
         paging = body.get("paging") or {}
-        if not paging.get("next"):
+        if recent or not paging.get("next"):
             break
         cursor = (paging.get("cursors") or {}).get("after")
         if not cursor or cursor in seen or len(seen) >= 1000:
@@ -62,7 +62,9 @@ def insights(client, identifier, token, version, kind):
     read = facebook_reader(client, token, states, diagnostics)
     # /{account}/media yields the parent ID for a carousel. Album children
     # have no insights. Feed/reel metrics here require no distribution breakdown.
-    for metric in (*METRICS, *(REEL_METRICS if kind == "reel" else ())):
+    from backend.reel_fields import candidates
+    extra = candidates(kind) if version=="v26.0" else ()
+    for metric in (*METRICS, *(REEL_METRICS if kind == "reel" else ()), *extra):
         body = read(f"https://graph.facebook.com/{version}/{identifier}/insights",
                     {"metric": metric, "period": "lifetime"}, metric)
         for entry in body.get("data", []):
