@@ -1,5 +1,14 @@
 # Overview 3 maintenance and production checks
 
+## Website Visits change on December 26, 2026
+
+Website Visits uses only `marketing_shopify_sessions_daily.shopify_human_sessions`. The previous GA4 source is preserved at `marketing_ga4_store_daily.metrics->>'sessions'`. Channel GA4 traffic is separate. Order Conversion Rate uses eligible orders divided by human sessions only for complete matched periods with a positive denominator. The legacy session checkout measure remains stored. Earlier deployment notes below describe previous releases.
+
+Apply `20261226000100_shopify_human_sessions.sql` before deploying. The existing Render `backend.organic_checkpoints --scheduled` entry point calls `backend.human_sessions.scheduled` after ordinary work. Reuse SHOPIFY_SESSIONS_ENABLED and read_reports. Check `marketing_content_sync_runs` source `shopify_human_sessions` separately from `shopify_sessions`. A successful run skips later hourly attempts that shop day. Failed attempts retry next hour. Bounded date pages cover missing days, recent revisions and weekly history. Preserve NULL gaps. Do not fill missing days using GA4 or assume zero.
+
+The first production run covered October 7 through December 25, 2026 in America/New_York with 80 distinct dates, seven measured zeros and 2,013 human sessions. Reconcile the Overview traffic CSV by summing daily numeric rows excluding Total. The one-time API check is in sync history under `shopify_human_check`. Its results are historical evidence only.
+
+
 [Live dashboard](https://okoomarketing.streamlit.app/) · [Overview 3 release f33257b](https://github.com/adraychen/marketing/commit/f33257bc88a60899596d2e0fadd4bc08b5e1b41a) · [API health](https://marketing-5deu.onrender.com/health) · [Render content worker](https://dashboard.render.com/cron/crn-dbnb4a9srm7s738u65k0/events)
 
 For the subsequent paid and organic detail-page release, see the [December 19 production verification](UNIFIED_REPORTING.md#production-verification). The live check covered the four reporting pages and their exports. The original Overview checks below remain a separate baseline.

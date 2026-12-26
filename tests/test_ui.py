@@ -62,8 +62,8 @@ def test_demo_launch_and_all_pages(tmp_path, monkeypatch):
         assert not app.exception and not app.error
         assert app.title[0].value == "Overview"
         assert [metric.label for metric in app.metric] == [
-            "Store Sales", "Store Orders", "Website Visits (GA4)", "Advertising Spend",
-            "Store Conversion Rate", "Blended Cost per Order"]
+            "Store Sales", "Store Orders", "Website Visits", "Advertising Spend",
+            "Order Conversion Rate", "Blended Cost per Order"]
         assert app.metric[1].value == "Unavailable"
         assert all(not section.proto.expanded for section in app.expander)
         assert {"View Paid Ads", "View Organic Marketing"} <= {b.label for b in app.button}

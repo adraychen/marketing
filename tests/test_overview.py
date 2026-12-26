@@ -58,7 +58,8 @@ def shop_data():
                               start_day=DAY, end_day=END, complete=False, last_eligible_order=DAY)
                           for k in ("shopify_orders", "ga4_store", "ga4_channels")],
                 sales_daily=[dict(day=DAY, shop="shop", purchases=1, currency="CAD", revenue=314.5)],
-                sessions_daily=[dict(day=DAY, property_id="shop", sessions=7),
+                human_daily={DAY: 7, START: 0},
+                sessions_daily=[dict(day=DAY, property_id="shop", sessions=999),
                                 dict(day=DAY, property_id="wrong", sessions=90),
                                 dict(day=START, property_id="shop", sessions=0)],
                 channel_ga4=[dict(property_id="shop", sessions=7)])
@@ -68,7 +69,7 @@ def shop_data():
                                          (DAY, 1), (START, 0), (END, 0)])
 def test_order_dates_even_when_latest_sync_failed(first, orders):
     data = shop_data()
-    report = ov.build(first, END, False, {}, {"shopify_orders": {"status": "failed"}}, data, [], [], (None, None, ""))
+    report = ov.build(first, END, False, {}, {"shopify_orders": {"status": "failed"}}, data, [], [])
     assert report["values"]["orders"] == orders
     assert report["values"]["sales"] == orders * 314.5
     assert report["statuses"][0]["stale"]
@@ -107,15 +108,15 @@ def delivery():
 
 
 def test_one_paid_grain_weighted_ratios_compatible_kpis_and_plot_values():
-    data = ov.build(DAY, DAY, False, {}, {}, shop_data(), delivery(), [], (.125, None, ""))
+    data = ov.build(DAY, DAY, False, {}, {}, shop_data(), delivery(), [])
     total = data["paid"][-1]
     assert total["spend"] == 55 and total["clicks"] == 20 and total["impressions"] == 200
     assert total["ctr"] == .1 and total["cpc"] == 2.75 and total["conversions"] is None
     assert [r["platform"] for r in data["paid"]][1:3] == [ads.FACEBOOK, ads.INSTAGRAM]
     assert data["paid"][1]["cpa"] == 21
-    assert data["values"] == dict(sales=314.5, orders=1, spend=55, visits=7, blended=55, conversion=.125)
+    assert data["values"] == dict(sales=314.5, orders=1, spend=55, visits=7, blended=55, conversion=1/7)
     assert card_value(data, "blended") == "CAD 55.00"
-    assert card_value(data, "conversion") == "12.500%"
+    assert card_value(data, "conversion") == "14.286%"
     for key, unit in (("visits", "Sessions"), ("sales", "CAD"), ("orders", "Orders"), ("spend", "CAD")):
         fig = figure(jsonable_encoder(data), key)
         assert fig.layout.yaxis.title.text == unit and sum(fig.data[0].y) == data["values"][key]
@@ -167,12 +168,16 @@ def test_shopify_funnel_rejects_missing_duplicates_and_wrong_counts():
     for rows in ([], [day, day], [dict(day, sessions="0")], [dict(day, sessions=None)]):
         with pytest.raises(ContentError):
             shopify_sessions.validate(rows, DAY, DAY)
-    cur = MagicMock()
-    cur.fetchone.return_value = dict(opened=DAY, latest_opened=DAY, days=2, visits=50, converted=3, synced=None)
-    shop = shop_data()["coverage"][0]
-    assert ov.conversion(cur, "org", shop, DAY, START, {"shopify_sessions": True})[0] == .06
-    assert ov.conversion(cur, "org", shop, DAY, END, {"shopify_sessions": True})[0] is None
-    assert ov.conversion(cur, "org", shop, DAY, END, {})[0] is None
+
+
+def test_human_only_and_export_gaps():
+    from frontend.overview_data import visits_csv
+    data = shop_data()
+    result = ov.build(DAY, END, True, {}, {}, data, [], [])
+    assert result["values"]["conversion"] is None
+    assert "Total,7," in visits_csv(result) and "N/A" in visits_csv(result)
+    del data["human_daily"]
+    assert ov.store(data, [DAY])[0]["visits"] is None
 
 
 def test_same_observation_is_not_summed_over_daily_snapshots():
@@ -206,14 +211,14 @@ def test_lifetime_uses_first_import_even_beyond_detail_limit_and_no_comparison()
 def test_preceding_equal_window_requires_both_periods_and_preserves_zero():
     from datetime import datetime, timezone
     data = shop_data()
-    latest = {k: dict(status="succeeded", success=datetime.now(timezone.utc)) for k in ("shopify_orders", "ga4_store")}
-    r = ov.build(START, START, False, {}, latest, data, [], [], (0, None, ""))
+    latest = {k: dict(status="succeeded", success=datetime.now(timezone.utc)) for k in ("shopify_orders", "shopify_human_sessions")}
+    r = ov.build(START, START, False, {}, latest, data, [], [])
     assert r["prior"] == {"orders": 1, "sales": 314.5, "visits": 7}
-    assert r["values"]["visits"] == r["values"]["conversion"] == 0
+    assert r["values"]["visits"] == 0 and r["values"]["conversion"] is None
     assert r["statuses"][0]["state"] == "Current and complete"
-    latest["ga4_store"]["status"] = "failed"
-    r = ov.build(START, START, False, {}, latest, data, [], [], (None, None, ""))
-    assert r["statuses"][2]["state"] == "Available but stale"
+    latest["shopify_human_sessions"]["status"] = "failed"
+    r = ov.build(START, START, False, {}, latest, data, [], [])
+    assert r["statuses"][1]["state"] == "Available but stale"
     assert r["values"]["visits"] == 0 and "visits" not in r["prior"]
     assert card_value(r, "conversion") == "Unavailable"
 

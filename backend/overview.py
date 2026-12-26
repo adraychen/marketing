@@ -65,10 +65,6 @@ def runs(cur, org, ranges, account_id=""):
     if attempts and any(r["status"] == "failed" for r in attempts):
         result.setdefault(paid.META, {})["status"] = "failed"
     result[paid.REDDIT] = result.get("reddit_ads", {})
-    if "shopify_sessions" in ranges and not result.get("shopify_sessions", {}).get("success"):
-        cur.execute("""select max(collected_at) as stamp from marketing_shopify_sessions_daily
-                       where organization_id=%s""", (org,))
-        result.setdefault("shopify_sessions", {})["success"] = cur.fetchone()["stamp"]
     return result
 
 
@@ -97,16 +93,16 @@ def scope(data, source):
 
 
 def store(data, days):
-    shop, ga = scope(data, "shopify_orders"), scope(data, "ga4_store")
+    shop = scope(data, "shopify_orders")
     orders = [r for r in data.get("sales_daily", []) if shop and r["shop"] == shop["account"]]
-    sessions = {r["day"]: r["sessions"] for r in data.get("sessions_daily", [])
-                if ga and r["property_id"] == ga["account"] and measurement(r["sessions"])}
+    sessions = data.get("human_daily", {})
     series, values, complete = {}, {}, {}
     for field, key in (("orders", "purchases"), ("sales", "revenue"), ("visits", "sessions")):
-        source = ga if field == "visits" else shop
+        source = shop
         covered = bool(source and source["start_day"] <= days[0] <= days[-1] <= source["end_day"])
         if field == "visits":
             daily = [sessions.get(day) for day in days]
+            covered = bool(shop and None not in daily)
         else:
             observed = {}
             for row in orders:
@@ -129,20 +125,16 @@ def store(data, days):
     return values, series, complete
 
 
-def conversion(cur, org, shop, start, end, ranges):
+def human_days(cur, org, shop, start, end, ranges):
     if not shop or "shopify_sessions" not in ranges:
-        return None, None, "Shopify online store sessions missing."
-    cur.execute("""select min(shop_opened) as opened,max(shop_opened) as latest_opened,
-                   count(*) as days,sum(sessions) as visits,sum(completed) as converted,max(collected_at) as synced
-                   from marketing_shopify_sessions_daily where organization_id=%s and shop=%s and timezone=%s
-                   and day between %s and %s""", (org, shop["account"], shop["timezone"], start, end))
-    r = cur.fetchone()
-    if (not r["opened"] or r["opened"] != r["latest_opened"] or
-            r["days"] != (end - max(start, r["opened"])).days + 1):
-        return None, r["synced"], "Missing Shopify session dates."
-    if not r["visits"]:
-        return None, r["synced"], "No online store sessions."
-    return float(r["converted"] / r["visits"]), r["synced"], ""
+        return {}
+    cur.execute("""select day,shopify_human_sessions from marketing_shopify_sessions_daily
+        where organization_id=%s and shop=%s and timezone=%s and day <= %s
+        and shopify_human_sessions is not null order by day""", (org, shop["account"], shop["timezone"], end))
+    counts = {r["day"]: r["shopify_human_sessions"] for r in cur.fetchall()}
+    if counts:
+        ranges["shopify_human_sessions"] = (min(counts), max(counts))
+    return {d: n for d, n in counts.items() if d >= start}
 
 
 def organic(data, samples, ranges, latest, days):
@@ -193,11 +185,17 @@ def organic(data, samples, ranges, latest, days):
     return rows, statuses
 
 
-def build(start, end, lifetime, ranges, latest, data, accounts, samples, funnel):
+def build(start, end, lifetime, ranges, latest, data, accounts, samples):
     days = calendar(start, end)
-    shop, ga = scope(data, "shopify_orders"), scope(data, "ga4_store")
+    shop = scope(data, "shopify_orders")
     values, daily, complete = store(data, days)
-    conversion_rate, collected, reason = funnel
+    conversion_rate = ratio(values["orders"], values["visits"]) if complete["orders"] and complete["visits"] else None
+    observed = [day for day, value in zip(days, daily["visits"]) if value is not None]
+    note = f"{len(observed)}/{len(days)} dates measured."
+    if observed:
+        note += f" Shopify human sessions from {observed[0]} through {observed[-1]}."
+    if not complete["visits"]:
+        note += " Missing dates excluded. History is incomplete for this selection."
     ad = paid.performance(accounts, days)
     organic_rows, organic_status = organic(data, samples, ranges, latest, days)
     order_complete = complete["orders"] and complete["sales"]
@@ -205,11 +203,8 @@ def build(start, end, lifetime, ranges, latest, data, accounts, samples, funnel)
         status("Shopify", "shopify_orders", ranges, latest, available=values["orders"] is not None,
                complete=order_complete, synced=shop.get("collected_at"), zone=shop.get("timezone"),
                note="" if order_complete else "Retained orders shown. Empty days outside import coverage are unknown."),
-        status("Shopify sessions", "shopify_sessions", ranges, latest, available=collected is not None,
-               complete=conversion_rate is not None, synced=collected, note=reason, zone=shop.get("timezone")),
-        status("GA4", "ga4_store", ranges, latest, available=values["visits"] is not None,
-               complete=complete["visits"], synced=ga.get("collected_at"), zone=ga.get("timezone"),
-               note=f"{len(days)-daily['visits'].count(None)}/{len(days)} days with session rows."),
+        status("Shopify human sessions", "shopify_human_sessions", ranges, latest,
+               available=bool(observed), complete=complete["visits"], zone=shop.get("timezone"), note=note),
     ]
     for name, quality in ad["status"].items():
         sources = [a for a in accounts if a["platform"] == name]
@@ -230,11 +225,13 @@ def build(start, end, lifetime, ranges, latest, data, accounts, samples, funnel)
     if not lifetime:
         before, _, trusted = store(data, calendar(*previous_period(start, end)))
         for field in trusted:
-            state = statuses[2 if field == "visits" else 0]
+            state = statuses[1 if field == "visits" else 0]
             if trusted[field] and complete[field] and not state["stale"]:
                 prior[field] = before[field]
+        if conversion_rate is not None and prior.get("visits") and "orders" in prior:
+            prior["conversion"] = ratio(prior["orders"], prior["visits"])
     last = shop.get("last_eligible_order")
-    return dict(start=start, end=end, attribution=attribution, currency=shop.get("currency"), values=values, prior=prior, days=days,
+    return dict(visits_source="shopify_human_sessions", visits_coverage=note, start=start, end=end, attribution=attribution, currency=shop.get("currency"), values=values, prior=prior, days=days,
                 last=last if values["orders"] == 0 and last and last < start else None,
                 daily={**daily, "spend": ad["series"]}, paid=ad["table"], organic=organic_rows, statuses=statuses)
 
@@ -249,9 +246,10 @@ def report(org, start, end, account_id=""):
         data = commerce.summary(org, start, end, overview=True, cursor=cur,
                                 daily_start=None if lifetime else previous_period(start, end)[0])
         samples = content_repository.social_coverage(org, start, end, cursor=cur, samples=True)
-        funnel = conversion(cur, org, scope(data, "shopify_orders"), start, end, ranges)
+        data["human_daily"] = human_days(cur, org, scope(data, "shopify_orders"),
+                                          start if lifetime else previous_period(start, end)[0], end, ranges)
         return build(start, end, lifetime, ranges, runs(cur, org, ranges, account_id), data, list(paid.accounts(cur, org, start, end, account_id)),
-                     samples, funnel)
+                     samples)
 
 
 def demo_report(start, end):
@@ -261,4 +259,4 @@ def demo_report(start, end):
     ads = [dict(platform=paid.GOOGLE, rows=[r for r in demo.snapshot(a["id"], start, end)["performance"]
                                           if r["kind"] == "campaigns"], first=a["synced_from"],
                 last=a["synced_through"], zone=a["timezone"], currency=a["currency"]) for a in accounts]
-    return build(start, end, lifetime, {}, {}, {}, ads, [], (None, None, "Demo workspace."))
+    return build(start, end, lifetime, {}, {}, {}, ads, [])

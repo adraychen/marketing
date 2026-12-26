@@ -9,7 +9,7 @@ import streamlit as st
 from backend.organic_scope import REPORT_ZONE
 from frontend.client import APIError, call
 from frontend.overview_data import (KPI, ORGANIC_COLUMNS, PAID_COLUMNS, SYNC_COLUMNS, card_value,
-                                    organic_details, organic_rows, paid_rows, sync_rows)
+                                    organic_details, organic_rows, paid_rows, sync_rows, visits_csv)
 
 PERIODS = ("Last 7 days", "Last 30 days", "Last 90 days", "Lifetime", "Custom date range")
 COLORS = {"Total": "#17283b", "Google Ads": "#5367c8", "Meta Ads": "#007f78",
@@ -102,10 +102,8 @@ def cards(report):
     for row in report["statuses"]:
         if row["label"].endswith(" Organic") or row["state"] == "Current and complete":
             continue
-        if row["label"] == "GA4":
-            notes.append("GA4 · " + row["note"])
-        elif row["label"] == "Shopify sessions":
-            notes.append("Conversion · " + row["state"].lower() + ".")
+        if row["label"] == "Shopify human sessions":
+            notes.append("Website Visits · " + row["note"])
         elif row["label"] == "Shopify":
             notes.append("Orders and sales · " + row["state"].lower() + ".")
         elif row["label"].endswith(" Ads"):
@@ -181,8 +179,14 @@ def show(base, mode):
         return
     start, end = date.fromisoformat(report["start"]), date.fromisoformat(report["end"])
     st.markdown(f"**{start:%b %d, %Y} – {end:%b %d, %Y}**  ·  America/Toronto")
+    if report.get("visits_source") != "shopify_human_sessions":
+        st.warning("Overview is updating. Refresh after the reporting service restarts.")
+        return
     cards(report)
     trend(report)
+    st.download_button("Download Website Visits CSV", visits_csv(report),
+                       f"website-visits-{start}-{end}.csv", "text/csv", key="overview-visits-export",
+                       on_click="ignore")
     if "attribution" in report:
         sales_channels(report)
     if (end - start).days > 365:

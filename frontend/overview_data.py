@@ -10,9 +10,9 @@ SYNC_COLUMNS = ("Source", "Last success · Toronto", "History", "Selected dates"
 KPI = {
     "sales": ("Store Sales", "Shopify current shop totals by order creation date, including taxes, shipping, discounts and refund adjustments."),
     "orders": ("Store Orders", "Unique paid or partially refunded Shopify orders. Excludes tests, cancellations and fully refunded orders."),
-    "visits": ("Website Visits (GA4)", "Storewide GA4 sessions. One visitor can start several sessions."),
+    "visits": ("Website Visits", "Shopify human sessions, excluding traffic classified as bots by Shopify. A visitor may generate multiple sessions."),
     "spend": ("Advertising Spend", "Reported CAD delivery across paid sources. Includes boosts once in Meta. Excludes budgets and other currencies."),
-    "conversion": ("Store Conversion Rate", "Shopify online store sessions that completed checkout divided by Shopify online store sessions. Checkout sessions can include test activity."),
+    "conversion": ("Order Conversion Rate", "Eligible Shopify orders divided by Shopify human sessions. Requires complete coverage and a positive session count."),
     "blended": ("Blended Cost per Order", "CAD ad spend divided by all eligible Shopify orders, including organic and direct orders. Requires complete coverage."),
 }
 
@@ -80,3 +80,15 @@ def sync_rows(report):
         history = f"{row['first']} – {row['last']}" if row["first"] else "—"
         yield dict(zip(SYNC_COLUMNS, (row["label"], stamp.strftime("%b %d, %Y %H:%M") if stamp else "—",
                        history, row["coverage"], row["sync"].capitalize(), row["state"], row["note"] or "—")))
+
+
+def visits_csv(report):
+    import csv
+    from io import StringIO
+    out = StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["Reporting date", "Website Visits", "Source"])
+    for day, value in zip(report["days"], report["daily"]["visits"], strict=True):
+        writer.writerow([day, value if value is not None else "N/A", report["visits_source"]])
+    writer.writerow(["Total", number(report["values"]["visits"], ".0f"), report["visits_coverage"]])
+    return out.getvalue()
