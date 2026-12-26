@@ -152,8 +152,8 @@ if __name__=="__main__":
     result = scheduled() if scheduled_run else checkpoints()
     if scheduled_run and MODE == "live":
         try:
-            from backend.human_check import audit
-            audit()
+            from backend.human_sessions import scheduled as sync_humans
+            sync_humans()
         except Exception:
             print("Shopify session check unavailable.")
     raise SystemExit(result)
