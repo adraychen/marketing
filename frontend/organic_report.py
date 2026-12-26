@@ -158,6 +158,8 @@ def show(base,org_id,can_edit):
         except APIError:
             st.warning("Link register unavailable.")
     tools(base,catalog["items"],ids[0] if len(ids)==1 else None,platform,start,end,can_edit,commerce)
+    if report.get("suite",{}).get("Reel performance"):
+        st.caption("For video recommendations choose Reels under Compare. This uses lifetime readings at the social cutoff and selected-date business outcomes.")
     analysis(base,report,filters,prefix,organic=True)
     with st.expander("Data availability and synchronization"):
         views.table(report["sources"])

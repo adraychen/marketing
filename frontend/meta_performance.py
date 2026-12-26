@@ -241,7 +241,13 @@ def analysis(base, report, filters, prefix, organic=False):
     from backend.reporting import COMPARISONS
     st.subheader("AI Performance Analysis")
     left,right = st.columns(2)
-    level = left.selectbox("Compare", COMPARISONS if organic else LEVELS, key=prefix+":comparison")
+    choices=LEVELS
+    if organic:
+        # Streamlit may retain an older imported backend module across a rolling release.
+        choices=[name for name in COMPARISONS if name!="Reels"]
+        if report.get("suite",{}).get("Reel performance"):
+            choices.insert(1,"Reels")
+    level = left.selectbox("Compare", choices, key=prefix+":comparison")
     objective = right.selectbox("Evaluation objective", [k for k in OBJECTIVES if k!="Acquisition"], key=prefix+":objective")
     st.caption("Uses aggregate evidence from the selected dates and filters. Groq receives aliases and metrics only. Recommendations are advisory.")
     evidence_key = (base, report["version"], level, objective)
