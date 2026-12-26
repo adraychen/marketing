@@ -323,6 +323,35 @@ def period(data, sources, filters, start, end):
                 ext["visits"] = False
             totals[identifier] = aggregate(entries, ok, linked, ext)
         levels[level] = totals
+    # Only an empty delivery day can imply zero. A filter miss or a missing
+    # spend field on an actual ad is not evidence of no delivery.
+    accounts = {a["account_id"]: a for a in data.get("accounts", [])}
+    wanted = policy.selected(filters.account_id)
+    if not (filters.ads or filters.adsets or filters.campaigns or filters.kind or data.get("missing_accounts")):
+        occupied = {(r["account_id"], r["day"]) for source in ("daily", "platform_daily")
+                    for r in data.get(source, []) if r.get("account_id")}
+        def zero_sample():
+            sample = aggregate([], True)
+            sample["values"]["spend"] = 0.0
+            return sample
+
+        empty_days = {}
+        dates = {str(start + timedelta(days=i)) for i in range((end-start).days+1)}
+        for aid in wanted:
+            a = accounts.get(aid)
+            if not a or not a.get("spend_verified"):
+                continue
+            empty_days[aid] = {d for d in dates if str(a["synced_from"]) <= d <= str(a["synced_through"])
+                               and (aid, d) not in occupied and (not filters.platform or
+                               state.get("state") == "available" and state["start"] <= d <= state["end"])}
+            if empty_days[aid] == dates:
+                levels["Accounts"].setdefault(aid, zero_sample())["values"]["spend"] = 0.0
+        if len(empty_days) == len(wanted):
+            shared = set.intersection(*empty_days.values())
+            for d in shared:
+                levels["Daily"].setdefault(d, zero_sample())["values"]["spend"] = 0.0
+            if shared == dates and not rows:
+                levels["Total"]["Total"]["values"]["spend"] = 0.0
     return levels, parts, rows
 
 

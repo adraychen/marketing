@@ -41,8 +41,7 @@ def accounts(cur, org, start, end, account_id=""):
                    first=account["synced_from"], last=account["synced_through"], compatible=compatible,
                    coverage_days=info.get("coverage_days"), synced=info.get("synced_at"))
 
-    cur.execute("""select account_id,data,synced_from,synced_through,synced_at
-                   from marketing_meta_ads_accounts where organization_id=%s""", (org,))
+    cur.execute(policy.SPEND_ACCOUNTS, (org,))
     wanted = policy.selected(account_id)
     stored = [a for a in cur.fetchall() if a["account_id"] in wanted]
     for account in stored:
@@ -59,7 +58,7 @@ def accounts(cur, org, start, end, account_id=""):
                       conversions=r["data"].get("website_purchases"), account_id=aid) for r in cur.fetchall() if policy.allowed(aid,r["data"])]
         yield dict(platform=META, account_id=aid, missing_account=len(stored)<len(wanted), rows=rows, currency=info.get("currency"), zone=info.get("timezone_name"),
                    first=account["synced_from"], last=account["synced_through"], synced=account["synced_at"],
-                   parts=parts, placement_state=info.get("publisher_platform", {}))
+                   spend_verified=account.get("spend_verified"), parts=parts, placement_state=info.get("publisher_platform", {}))
 
     cur.execute("""select data,start_day,end_day,synced_at from marketing_chatgpt_ads_reports
                    where organization_id=%s""", (org,))
@@ -147,10 +146,18 @@ def performance(accounts, days):
             if name == META and a["rows"]:
                 split &= reconciled(a["rows"], a["parts"], a["placement_state"])
                 parts.extend(a["parts"])
-            if not a["rows"] or any(not measurement(r.get("spend")) for r in a["rows"]):
+            if (not a["rows"] and not (name == META and a.get("spend_verified"))) or any(not measurement(r.get("spend")) for r in a["rows"]):
                 complete = False
             rows.extend(r for r in a["rows"] if measurement(r.get("spend")))
-        if not rows:
+        zeros = set()
+        if name == META and group and all(a.get("spend_verified") and not a.get("missing_account")
+                and a["currency"] == "CAD" and a.get("zone") in ("America/Toronto","America/New_York","Canada/Eastern")
+                for a in group):
+            occupied = {r["day"] for a in group for r in a["rows"] + a["parts"]}
+            # Spend only. Do not turn a missing metric on an existing row into zero.
+            zeros = {d for d in days if d not in occupied and all(a["first"] <= d <= a["last"] for a in group)}
+        empty_period = bool(days) and len(zeros) == len(days)
+        if not rows and not empty_period:
             notes.append("No delivery rows for these dates.")
         elif not complete:
             notes.append("Only reported spend is available.")
@@ -161,16 +168,20 @@ def performance(accounts, days):
                 subset = [r for r in parts if PLACEMENTS.get(r["publisher_platform"], OTHER) == label]
                 if subset or label != OTHER:
                     table.append(metrics(label, subset, complete))
+                    if empty_period:
+                        table[-1]["spend"] = 0.0
         else:
             table.append(metrics(name, rows, complete))
         canonical.extend(rows)
         grouped = defaultdict(list)
         for r in rows:
             grouped[r["day"]].append(r)
-        daily[name] = [total(grouped[d], "spend") for d in days]
-        status[name] = dict(complete=complete, available=bool(rows), note=" ".join(notes))
+        daily[name] = [0.0 if d in zeros else total(grouped[d], "spend") for d in days]
+        status[name] = dict(complete=complete, available=bool(rows) or empty_period, note=" ".join(notes))
     complete = all(s["complete"] for s in status.values())
     summary = metrics("Total", canonical, complete)
+    if not canonical and status[META]["available"]:
+        summary["spend"] = 0.0
     table.append(summary)
     spend = [fsum(v for v in values if v is not None) if any(v is not None for v in values) else None
              for values in zip(*daily.values())]

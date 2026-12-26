@@ -171,6 +171,11 @@ def test_repeat_sync_and_overview(monkeypatch):
             with meta_ads.database() as cur:
                 accounts=list(overview_paid.accounts(cur,org,FIRST,END,account))
                 assert overview_paid.performance(accounts,[FIRST,END])["spend"]==pytest.approx(spend)
+        def empty_spend(account=""):
+            day = date(2026,12,15)
+            report = perf.report(org,perf.Filters(account_id=account,start=day,end=day))
+            return report["levels"]["Total"][0]["current"]["values"]["spend"]
+        assert empty_spend() == 0
         # A later rejected secondary request leaves the last successful rows intact.
         def outage(client,cfg,start,end):
             if cfg["account_id"]==SECONDARY:
@@ -180,6 +185,7 @@ def test_repeat_sync_and_overview(monkeypatch):
         response=meta_ads.run_sync(org)
         assert response["partial"] and response["accounts"][PRIMARY]["status"]=="succeeded"
         assert meta_ads.status(org)["runs"][0]["status"]=="failed"
+        assert empty_spend() is None and empty_spend(PRIMARY) == 0
         retained=meta_ads.report(org,FIRST,END,SECONDARY)
         assert sum(r["spend"] for r in retained["daily"])==pytest.approx(11.43)
         assert len(retained["platform_daily"])==8

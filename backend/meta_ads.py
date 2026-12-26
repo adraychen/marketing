@@ -214,7 +214,7 @@ def report(org, start, end, account_id=""):
     result = dict(empty_report(), platform_daily=[], accounts=[], attribution_ads=[])
     with database() as cur:
         cur.execute("set transaction isolation level repeatable read, read only", ())
-        cur.execute("select account_id,data,synced_from,synced_through,synced_at from marketing_meta_ads_accounts where organization_id=%s order by account_id", (org,))
+        cur.execute(policy.SPEND_ACCOUNTS, (org,))
         for account in cur.fetchall():
             aid = account["account_id"]
             if aid not in wanted and aid not in policy.ACCOUNTS:
