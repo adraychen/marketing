@@ -57,9 +57,27 @@ def app():
     release = "organic-2026-12-15.1"
     ready = (getattr(organic_dashboard, "RENDERER_VERSION", None) == release
              and health.get("organic_policy") == release)
-    overview_ready = (getattr(marketing_overview, "OVERVIEW_VERSION", None) ==
-                      health.get("overview_version") == "overview-2026-12-26.1"
-                      and hasattr(overview, "visits_csv") and hasattr(overview_data, "visits_csv"))
+    overview_release = "overview-2026-12-26.1"
+
+    def renderer_current():
+        return (getattr(marketing_overview, "OVERVIEW_VERSION", None) == overview_release
+                and hasattr(overview, "visits_csv") and hasattr(overview_data, "visits_csv"))
+
+    api_current = health.get("overview_version") == overview_release
+    if api_current and not renderer_current():
+        # Streamlit may rerun this entry point with pre-deploy imports.
+        from importlib import reload
+        from threading import Lock
+
+        @st.cache_resource
+        def overview_reload_lock():
+            return Lock()
+
+        with overview_reload_lock():
+            if not renderer_current():
+                for module in (overview_data, overview, marketing_overview):
+                    reload(module)
+    overview_ready = api_current and renderer_current()
     if mode == "live" and not ready:
         st.warning("Organic reporting is updating. Wait for both services to finish deploying and restart the Streamlit app if this persists.")
     if mode == "live" and ready and not st.session_state.get("token"):
