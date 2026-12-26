@@ -14,7 +14,6 @@ if project_root not in sys.path:
 from frontend.client import APIError, call, clear_session, store_session
 from frontend.marketing_overview import show_marketing_overview
 from frontend.reports import show_reports
-from frontend.meta_performance import show as show_meta_ads
 from frontend import views
 from frontend.tiktok_ads import show_tiktok_ads
 from frontend.weekly_review import show_weekly_review
@@ -153,11 +152,15 @@ def app():
         if platform in ("Meta Ads", "Facebook Ads", "Instagram Ads") and mode == "live" and (health.get("meta_reporting") != "unified-1" or not health.get("full_reporting")):
             st.info("Meta reporting is updating. Retry after the API release finishes.")
             return
-        if platform in ("Facebook Ads", "Instagram Ads"):
-            show_meta_ads(base, mode, platform.split()[0].lower())
-            return
-        if platform == "Meta Ads":
-            show_meta_ads(base, mode)
+        if platform in ("Meta Ads", "Facebook Ads", "Instagram Ads"):
+            # A hot deployment can retain a previous module in an active session.
+            renderer = import_module("frontend.meta_performance")
+            show_meta_ads = renderer.show
+            if not getattr(renderer, "ACCOUNT_REACH_CARDS", False):
+                from runpy import run_path
+                show_meta_ads = run_path(str(Path(__file__).with_name("meta_performance.py")))["show"]
+            placement = None if platform == "Meta Ads" else platform.split()[0].lower()
+            show_meta_ads(base, mode, placement)
             return
         if platform == "Reddit Ads":
             from frontend.reddit_ads import show

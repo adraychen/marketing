@@ -174,6 +174,9 @@ def filters_for(base, prefix, placement, window):
     return filters, report
 
 
+ACCOUNT_REACH_CARDS = True
+
+
 def cards(report):
     total = report["levels"]["Total"][0]
     for keys in (("spend","impressions","inline_link_clicks","link_cpc"),
