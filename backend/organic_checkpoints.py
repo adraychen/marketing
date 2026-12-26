@@ -44,6 +44,20 @@ def read(client, source, item, version, credential):
                 object_type="post",period="lifetime")
 
 
+def missing_discovery(cur, org, source, account, version):
+    """One initial field check per recent object. An unsuccessful field also counts as attempted."""
+    field="total_views" if source=="instagram" else "post_video_retention_graph"
+    cur.execute("""select i.id from marketing_content_items i
+        where i.organization_id=%s and i.source=%s and i.source_account=%s and i.active
+        and i.published_at between now()-interval '14 days' and now()-interval '1 hour'
+        and (i.data->>'content_type'='reel' or (i.source='instagram' and i.data->>'content_type' in ('photo','carousel','video')))
+        and not exists (select 1 from marketing_content_metric_snapshots s
+            where s.organization_id=i.organization_id and s.item_id=i.id and s.api_version=%s
+            and (s.metrics->'availability' ? %s or s.observed_at>=now()-interval '1 hour'))
+        order by i.published_at desc limit 8""",(org,source,account,version,field))
+    return {row["id"] for row in cur.fetchall()}
+
+
 def collect(client, org, source, account, credential, version):
     if not credential or not re.fullmatch(r"[0-9]+",account or ""):
         return 0, 1
@@ -70,10 +84,14 @@ def collect(client, org, source, account, credential, version):
                        where organization_id=%s and observed_at >= now()-interval '1 hour'
                        group by item_id""",(org,))
         last = {r["item_id"]:r["last"] for r in cur.fetchall()}
+        # Limit catch-up to one off-peak run per day, even on complete API failure.
+        missing = missing_discovery(cur,org,source,account,version) if datetime.now(timezone.utc).hour==4 else set()
     imported, failed = 0, failures
-    for item in items:
-        if not due(item["published_at"],datetime.now(timezone.utc),last.get(item["id"])):
-            continue
+    now_utc=datetime.now(timezone.utc)
+    targets=[i for i in items if due(i["published_at"],now_utc,last.get(i["id"]))]
+    scheduled_ids={i["id"] for i in targets}
+    targets.extend(i for i in items if i["id"] in missing-scheduled_ids)
+    for item in targets:
         try:
             metrics = read(client,source,item,version,credential)
             now = datetime.now(REPORT_ZONE)

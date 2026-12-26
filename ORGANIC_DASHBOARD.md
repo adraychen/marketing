@@ -182,3 +182,6 @@ Run `python -m pytest -q` from the activated project environment. Set
  `test_organic_scope.py`, `test_organic_refresh.py` and `test_organic_followup.py` checks both cutoff choices,
 the rendered table and CSV bytes, the non-ad breakdown, independent Instagram
 measurements, tracking conflicts and missing values.
+
+The web API and scheduled worker have different environments. The web sync buttons skipped both Meta sources on December 25. Use the existing scheduled worker. At 04 UTC the hourly dispatcher checks at most eight recent objects per platform missing a first expanded metric attempt. Due age windows take precedence. Normal hourly runs do not rescan historical posts. The worker never follows arbitrary pagination URLs or activates ads.
+
