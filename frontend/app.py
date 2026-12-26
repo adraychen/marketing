@@ -156,7 +156,7 @@ def app():
             # A hot deployment can retain a previous module in an active session.
             renderer = import_module("frontend.meta_performance")
             show_meta_ads = renderer.show
-            if not getattr(renderer, "ACCOUNT_REACH_CARDS", False):
+            if not getattr(renderer, "PERIOD_PURCHASE_EVIDENCE", False):
                 from runpy import run_path
                 show_meta_ads = run_path(str(Path(__file__).with_name("meta_performance.py")))["show"]
             placement = None if platform == "Meta Ads" else platform.split()[0].lower()

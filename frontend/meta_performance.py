@@ -176,6 +176,7 @@ def filters_for(base, prefix, placement, window):
 
 
 ACCOUNT_REACH_CARDS = True
+PERIOD_PURCHASE_EVIDENCE = True
 
 
 def cards(report):
