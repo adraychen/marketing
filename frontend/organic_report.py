@@ -11,6 +11,8 @@ from frontend.meta_performance import dates, analysis
 from frontend.organic_dashboard import ordered_rows
 
 
+PUBLICATION_VIEWS = True
+
 def comparisons(report):
     for r in report["platforms"]:
         prior = next((p for p in report["previous"] if p["Platform"]==r["Platform"]),{})
@@ -92,6 +94,22 @@ def show(base,org_id,can_edit):
         except APIError:
             report["errors"].append("Instagram account insights unavailable.")
     st.subheader("Performance summary")
+    for row in report.get("suite",{}).get("Publication views",[]):
+        metric = "Combined views" if row["Platform"]=="Facebook" else "IG total views (all surfaces)"
+        def reading(k):
+            value = row.get(k)
+            return ("N/A" if value is None else f"{value:,.0f}") + " · " + row[k+" coverage"]
+        st.caption(row["Platform"]+" · "+row["Basis"]+" · "+str(row["Cohort"])+" publications in cohort")
+        a,b,c=st.columns(3)
+        a.metric("Published reels",row["Published reels"] if row["Published reels"] is not None else "N/A",border=True)
+        b.metric("Organic views",reading("Organic views"),border=True)
+        c.metric(metric,reading(metric),border=True)
+        if row.get("Combined or all-surface API UTC"):
+            st.caption(metric+" · Graph API · Last reading "+row["Combined or all-surface API UTC"])
+        if row["Organic source"]:
+            st.caption(row["Organic source"]+" · Last organic reading "+str(row["Last reading UTC"])+
+                       " · Coverage is measured publications / cohort. Partial values are subtotals."+
+                       (" Refresh CSV manually for newer readings." if "CSV" in row["Organic source"] else ""))
     kpis=list(comparisons(report))
     visible=[r for r in kpis if r["Current"] is not None]
     columns=st.columns(3)

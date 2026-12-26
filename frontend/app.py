@@ -126,7 +126,11 @@ def app():
         if mode=="live" and not health.get("full_reporting"):
             st.info("Organic reporting is updating. Retry after the API release finishes.")
             return
-        from frontend.organic_report import show
+        from frontend import organic_report
+        show = organic_report.show
+        if not getattr(organic_report,"PUBLICATION_VIEWS",False):
+            from runpy import run_path
+            show = run_path(str(Path(__file__).with_name("organic_report.py")))["show"]
         show(base, org_id=org_id, can_edit=mode == "live" and org.get("role") == "admin")
         return
     if nav == "Paid Advertising":

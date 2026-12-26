@@ -134,6 +134,27 @@ def project(f, catalog, details, page, current, prior, linked=(), errors=()):
     before,until=previous_period(start,end)
     items = [r for r in scoped_items(catalog["items"],f.platform)
              if (local_day(r.get("published_at")) or end)<=end]
+    # Keep inactive publications in historical counts, once per Page/media identity.
+    from backend.suite import POST_ALIASES
+    inventory = {}
+    for item in items:
+        meta = details.get(item["id"],{}).get("metadata",{})
+        key = item["id"]
+        if item["source"] in ("facebook","instagram"):
+            if str(meta.get("content_type","")).lower() in ("story","stories"):
+                continue
+            account = item.get("source_account","")
+            post = item.get("external_id",key)
+            if item["source"]=="facebook":
+                post = post.removeprefix(account+"_")
+                post = POST_ALIASES.get((account,post),post)
+                if meta.get("content_type")=="reel" and meta.get("video_id"):
+                    post = "reel:"+str(meta["video_id"])
+            key = (item["source"],account,post)
+        if key not in inventory or (item.get("active") and not inventory[key].get("active")):
+            inventory[key] = item
+    items = list(inventory.values())
+    status = {i["id"]:i.get("active") for i in items}
     names = list(PLATFORMS) if f.platform=="All Organic" else ["Facebook","Instagram"] if f.platform=="Meta" else [f.platform]
     basis = "Lifetime Performance" if f.snapshots else "Selected Period Performance"
     options = {}
@@ -145,6 +166,8 @@ def project(f, catalog, details, page, current, prior, linked=(), errors=()):
         output = []
         for r in rows:
             k = r["Content ID"]
+            if r["Platform"] in ("Facebook","Instagram"):
+                r["Publication status"] = "Previously published · unavailable" if status.get(k) is False else "Published"
             if not previous:
                 options[k] = (r["Content"][:58],r["Content type"])
             if f.ids and k not in f.ids or f.kinds and r["Content type"] not in f.kinds:
@@ -187,7 +210,7 @@ def project(f, catalog, details, page, current, prior, linked=(), errors=()):
         output = []
         for name in names:
             group = [r for r in records if r["Platform"]==name]
-            if restricted and not group:
+            if restricted and not group and (not f.recent or f.ids or f.kinds or name not in ("Facebook","Instagram")):
                 continue
             ids = {r["Content ID"] for r in group}
             subset = [i for i in items if i["id"] in ids]
@@ -294,7 +317,7 @@ def organic(org,f):
         batches,labels=([],{})
         try:
             batches,labels=suite.load(org)
-        except Error:
+        except (Error, ValueError):
             result["errors"].append("Business Suite imports unavailable")
         try:
             delivery=suite.promotions(org,f.end)
@@ -302,6 +325,7 @@ def organic(org,f):
             delivery={}
             result["errors"].append("Promotion history unavailable")
         result["suite"]=jsonable_encoder(reel_report.build(result,details,batches,labels,f,delivery))
+        reel_report.select_views(result,f)
         from backend.reel_report import qualify
         qualify(result)
         result["version"]=sha256(json.dumps(result,default=str,sort_keys=True).encode()).hexdigest()
@@ -333,7 +357,7 @@ def evidence(report,level,objective):
             items.append({"alias":alias,"platform":r["Platform"],"format":r["Creative"],
                           "collection":r["Collection"],"themes":r["CTA / themes"],
                           "values":{k:v for k,v in r.items() if isinstance(v,(int,float))
-                                    and k not in ("CSV unsplit views","IG all surfaces incl ads")
+                                    and k not in ("CSV unsplit views","IG all surfaces incl ads","Selected organic views")
                                     and not k.startswith("IG total ")}})
         # All-surface counts overlap other platforms. Render them locally in a typed table.
         if not items:
@@ -363,6 +387,7 @@ def evidence(report,level,objective):
             sample["original_period"] = {k:v for k,v in r.items() if k.startswith("Original · ") and isinstance(v,(float,int))}
         if level=="Platforms":
             sample["observed_subtotals"] = [x for x in report.get("observed_summary",[]) if x["Platform"]==r["Platform"]]
+            sample["publication_views"] = [x for x in report.get("suite",{}).get("Publication views",[]) if x["Platform"]==r["Platform"]]
         if "Full caption" in r:
             sample.update(obs.features(r["Full caption"]))
             sample["view_span"] = [r.get("Views from UTC"),r.get("Views through UTC")]
@@ -375,7 +400,7 @@ def evidence(report,level,objective):
         raise ValueError("No measured values in this selection.")
     return {"scope":{k:v for k,v in scope.items() if k not in ("content","formats")},"objective":objective,
             "comparison":level,"sections":SECTIONS,"items":samples,
-            "limits":"Combined means paid and organic together. Never count it as organic-only. Only reported values. Facebook Page video, post views and search impressions are distinct. "
+            "limits":"Never count combined or all-surface views as organic or add overlapping sources. Lifetime readings are not period activity. Disclose partial coverage and CSV age. Facebook Page video, post views and search impressions are distinct. "
             "GA4 article engagement uses sessions, social engagement uses compatible views. Shopify uses tagged last visits. "
             "Compare formats, Citizen references and caption themes only across similar ages, scopes and spans. Give sample sizes. "
             "Treat themes as hypotheses. Never recommend boosting on lifetime totals or mixed delivery alone. "

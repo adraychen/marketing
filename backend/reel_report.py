@@ -56,7 +56,7 @@ def build(report, details, batches, corrections, f, delivery=None):
              if r["Platform"] in ("Facebook","Instagram")}
     history, source, retention, comparison, metrics, result = [],[],[],[],[],[]
     by_id = defaultdict(list)
-    for b in batches:
+    for b in sorted(batches,key=lambda b:(b["observed"],b["imported"]),reverse=True):
         if f.platform not in ("All Organic","Meta",b["platform"].title()):
             continue
         history.append({"Batch":str(b["batch"]),"Platform":b["platform"],"Account":b["account"],
@@ -84,7 +84,7 @@ def build(report, details, batches, corrections, f, delivery=None):
                     "Combined reactions":"Reactions","Combined comments":"Comments","Combined shares":"Shares",
                     "Combined average watch time (ms)":"Average Seconds viewed","Combined watch time (ms)":"Seconds viewed"}
                    if fb else {"IG total views (all surfaces)":"Views","IG total likes (all surfaces)":"Likes",
-                               "IG total comments (all surfaces)":"Comments",MEDIA:"Views",REACH:"Reach","Likes / Reactions":"Likes","Comments":"Comments","Shares":"Shares","Saves":"Saves"})
+                               "IG total comments (all surfaces)":"Comments",REACH:"Reach","Likes / Reactions":"Likes","Comments":"Comments","Shares":"Shares","Saves":"Saves"})
         values, times = {},{}
         for b,x in by_id[item]:
             key = {**identity,"CSV post":x["post"],"Batch":str(b["batch"]),"CSV observed":b["observed"]}
@@ -144,6 +144,7 @@ def build(report, details, batches, corrections, f, delivery=None):
                "Promotion evidence":"Linked ad in period" if ads else "Boosted lifetime" if fb and values.get("Views from Boosted posts") else "Unknown",
                "Period spend CAD":sum(costs) if costs and len(costs)==len(ads) else None,
                "API views UTC":observed.get("Combined views" if fb else MEDIA,(None,None))[1],
+               "All surfaces UTC":observed.get("IG total views (all surfaces)",(None,None))[1],
                "API average UTC":observed.get(avg,(None,None))[1],"CSV views as of":times.get("Views"),
                "CSV organic as of":times.get("Views from Organic posts"),"CSV average as of":times.get("Average Seconds viewed"),
                "Quality":"Separate lifetime readings" if values else "API only",
@@ -183,6 +184,76 @@ def build(report, details, batches, corrections, f, delivery=None):
             "Business Suite lifetime":source,"Retention intervals":retention,"CSV batches":history,
             "Source reconciliation":comparison,"API metric registry":metrics,
             "Definitions":[{"Metric":k,"Definition":v} for k,v in TERMS.items()]}
+
+def select_views(report, f):
+    """Choose one lifetime reading per publication. Never put CSV in period deltas."""
+    from backend.organic_observations import summaries, groups
+    lookup = {(r["Platform"],r["Platform ID"]):r for r in report["suite"]["Distribution"]}
+    selected = report["rows"]
+    latest = f.snapshots and f.latest
+    base = selected if latest else report["lifetime_rows"]
+    basis = "Latest available" if latest else "Lifetime"
+    coverage = {(m["Platform"],m["Platform ID"]):m for m in report["coverage"]
+                if m["Basis"]==basis and m["Metric"]==MEDIA}
+    for r in base:
+        key = (r["Platform"],r["Platform ID"])
+        if key not in lookup:
+            continue
+        source = lookup[key]
+        if r.get(MEDIA) is not None:
+            r["Organic view source"] = "Graph API"
+        elif key[0]=="Facebook" and source["CSV organic views"] is not None:
+            stamp = utc(source["CSV organic as of"]).isoformat()
+            r.update({MEDIA:source["CSV organic views"],"Organic view source":"Business Suite CSV",
+                      "Views through UTC":stamp,"Views from UTC":r.get("Publication date (UTC)"),
+                      "Visibility definition":"Lifetime organic views at CSV export. Combined views are independent.",
+                      "Data status":"Lifetime · separate observations"})
+            if key in coverage:
+                coverage[key].update({"Value":r[MEDIA],"Through UTC":stamp,"Coverage":"Business Suite lifetime export","Observations":1})
+        source["Selected organic views"] = r.get(MEDIA)
+        source["Organic view source"] = r.get("Organic view source")
+        source["Organic through UTC"] = r.get("Views through UTC")
+    # JSON encoding makes separate copies of the same publication in each table.
+    report["suite"]["Reel performance"] = [lookup[(r["Platform"],r["Platform ID"])]
+                                            for r in report["suite"]["Reel performance"]]
+    report["observed_summary"] = summaries(report["period"],report["lifetime_rows"],report["old"])
+    if latest:
+        report["observed_summary"].extend({"Basis":"Latest lifetime",**g} for g in groups(selected,"Platform"))
+    summary = []
+    for platform in report["platforms"]:
+        name = platform["Platform"]
+        if name not in ("Facebook","Instagram"):
+            continue
+        rows = [r for r in selected if r["Platform"]==name]
+        fb = name=="Facebook"
+        other = "Combined views" if fb else "IG total views (all surfaces)"
+        valid = [r for r in rows if r.get(MEDIA) is not None]
+        times = [utc(r["Views through UTC"]) for r in valid if r.get("Views through UTC")]
+        sources = sorted({r.get("Organic view source","Graph API") for r in valid})
+        if f.snapshots:
+            platform["Post media views coverage"] = f"{len(valid)}/{len(rows)} posts"
+        other_times = []
+        for r in rows:
+            if r.get(other) is not None:
+                t = utc(r.get("Combined Views through UTC") if fb else
+                        lookup.get((name,r["Platform ID"]),{}).get("All surfaces UTC"))
+                if t:
+                    other_times.append(t)
+        entry = {"Platform":name,"Published":platform.get("Content published"),
+                 "Published reels":sum(1 for r in rows if r.get("Published in period") and "reel" in r["Content type"].lower())
+                     if platform.get("Content published") is not None else None,
+                 "Cohort":len(rows),"Basis":("Latest lifetime" if latest else "Lifetime through cutoff") if f.snapshots else "Observed changes only",
+                 "Organic source":" + ".join(sources) or None,
+                 "First reading UTC":min(times).isoformat() if times else None,
+                 "Last reading UTC":max(times).isoformat() if times else None}
+        entry["Combined or all-surface API UTC"] = max(other_times).isoformat() if other_times else None
+        for metric,label in ((MEDIA,"Organic views"),(other,other)):
+            values = [r[metric] for r in rows if r.get(metric) is not None]
+            entry[label] = sum(values) if values else None
+            entry[label+" coverage"] = f"{len(values)}/{len(rows)}"
+        summary.append(entry)
+    report["suite"]["Publication views"] = summary
+
 
 def qualify(report):
     """Reach is estimated. Keep its scope separate from organic views."""

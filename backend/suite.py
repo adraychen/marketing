@@ -14,6 +14,22 @@ from backend.organic_scope import REPORT_ZONE
 
 # Public Page identifier verified against the Graph post suffixes and Reel permalinks.
 PAGE_ALIASES = {"61596020173678": "1448087135051498"}
+# Business Suite cover update and Graph substory share image 122118569355534005
+# and publication minute 2026-12-09 03:53 UTC. Never generalize by caption/time.
+POST_ALIASES = {("1448087135051498","122118569349534005"): "1845299693477967"}
+
+
+def resolve(records, api, lookup):
+    for row in records:
+        pid = row["post"]
+        alias = POST_ALIASES.get((api,pid))
+        if pid in lookup or alias in lookup:
+            row["item"] = lookup.get(pid) or lookup.get(alias)
+        else:
+            row.setdefault("item",None)
+    mapped = [r["item"] for r in records if r["item"]]
+    if len(mapped) != len(set(mapped)):
+        raise ValueError("Two export rows refer to the same publication.")
 ZONES = ("America/Los_Angeles", "America/Toronto", "UTC")
 CREATIVES = ("Product in hand", "Presenter", "Showcase", "Storytelling", "Educational",
              "Lifestyle", "Slideshow", "Price", "Comparison", "Static photo", "Carousel", "Technology")
@@ -78,8 +94,7 @@ def receive(cur, org, text, zone, observed, save=False):
     cur.execute("""select id,external_id from marketing_content_items
                    where organization_id=%s and source=%s and source_account=%s""",(org,platform,api))
     lookup = {r["external_id"].removeprefix(api+"_"):str(r["id"]) for r in cur.fetchall()}
-    for row in records:
-        row["item"] = lookup.get(row["post"])
+    resolve(records,api,lookup)
     if not any(r["item"] for r in records):
         raise ValueError("No matching posts for this authorized account.")
     digest = hashlib.sha256(text.lstrip("\ufeff").replace("\r\n","\n").encode()).hexdigest()
@@ -125,6 +140,16 @@ def load(org):
         cur.execute("""select batch,platform,account,preset,observed,zone,imported,reversed,records
                        from marketing_suite_batches where organization_id=%s order by observed desc,imported desc""",(org,))
         batches = cur.fetchall()
+        # Resolve late discoveries on read, retaining the original imported evidence.
+        cur.execute("""select source,source_account,external_id,id from marketing_content_items
+                       where organization_id=%s and source in ('facebook','instagram')""",(org,))
+        lookups = {}
+        for r in cur.fetchall():
+            api = r["source_account"]
+            lookups.setdefault((r["source"],api),{})[r["external_id"].removeprefix(api+"_")] = str(r["id"])
+        for b in batches:
+            api = PAGE_ALIASES.get(b["account"],b["account"]) if b["platform"]=="facebook" else b["account"]
+            resolve(b["records"],api,lookups.get((b["platform"],api),{}))
         cur.execute("select * from marketing_creative_labels where organization_id=%s",(org,))
         return batches,{str(r["item_id"]):r for r in cur.fetchall()}
 
