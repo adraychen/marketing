@@ -13,7 +13,7 @@ from backend.meta_analysis import OBJECTIVES
 from backend.meta_performance import LEVELS, TYPES
 from frontend.client import APIError, call
 
-PERIODS = ("Last 7 days", "Last 30 days", "Last 90 days", "Lifetime", "Custom date range")
+from backend.metrics import PERIODS, completed_window
 LABELS = {
     "enquiries":"Verified product enquiries", "qualified_leads":"Qualified leads",
     "spend":"Spend", "impressions":"Impressions", "inline_link_clicks":"Link clicks", "link_cpc":"Cost per link click",
@@ -128,12 +128,12 @@ def dates(base, prefix):
     name, bounds = st.session_state.get(state, (PERIODS[1], custom))
     name = st.radio("Reporting period", PERIODS, index=PERIODS.index(name), horizontal=True, key=prefix+":period")
     if name == PERIODS[-1]:
-        bounds = st.date_input("Reporting dates", bounds, max_value=end, key=prefix+":dates")
+        bounds = st.date_input("Reporting dates", bounds, min_value=date(2000,1,1), max_value=end, key=prefix+":dates")
         if len(bounds) != 2:
             return None
         start,end = bounds
     else:
-        start = None if name=="Lifetime" else end-timedelta(days=int(name.split()[1])-1)
+        start,end = completed_window(name,today)
     st.session_state[state] = name, bounds
     return {"start":str(start) if start else None, "end":str(end)}
 

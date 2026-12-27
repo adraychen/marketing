@@ -268,7 +268,8 @@ def project(f, catalog, details, page, current, prior, linked=(), errors=()):
                               "Tagged sessions","Verified organic enquiries","Shopify orders","Shopify revenue")}})
     links=[{**{k:r.get(k) for k in ("item_id","content_tag","campaign")},"url":export_link(r["url"])}
            for r in current.get("registered_links",[]) if r["item_id"] in ids]
-    sources=[{k:r.get(k) for k in ("source","status","last_success_at","finished_at","records")} for r in catalog["sources"]]
+    sources=[{k:r.get(k) for k in ("source","status","execution","last_success_at","finished_at","records",
+                                    "last_skipped_at","latest_skip_reason","freshness")} for r in catalog["sources"]]
     for source in sources:
         window = next((x for x in current.get("coverage",[]) if x["source"]==source["source"]),None)
         if window:
@@ -294,8 +295,8 @@ def organic(org,f):
     from psycopg2 import Error
     from datetime import datetime
     from backend.organic_scope import REPORT_ZONE
-    if not date(2000,1,1)<=f.start<=f.end<=datetime.now(REPORT_ZONE).date():
-        raise ValueError("Choose valid Toronto dates.")
+    if not date(2000,1,1)<=f.start<=f.end<datetime.now(REPORT_ZONE).date():
+        raise ValueError("Choose completed Toronto dates.")
     before,until=previous_period(f.start,f.end)
     first=f.start if f.lifetime else before
     catalog=jsonable_encoder(content_repository.catalog(org))

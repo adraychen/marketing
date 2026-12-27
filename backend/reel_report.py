@@ -1,5 +1,6 @@
 """Side-by-side lifetime evidence. No cross-provider arithmetic or imputation."""
 from collections import defaultdict
+from datetime import datetime, timedelta, timezone
 import re
 from backend.organic_scope import MEDIA, REACH, REPORT_ZONE, utc
 from backend.organic_observations import FB, IG, VIDEO
@@ -61,6 +62,8 @@ def build(report, details, batches, corrections, f, delivery=None):
         if f.platform not in ("All Organic","Meta",b["platform"].title()):
             continue
         history.append({"Batch":str(b["batch"]),"Platform":b["platform"],"Account":b["account"],
+                        "Collection":"Manual", "Refresh status":"Reversed" if b["reversed"] else
+                        "Review for refresh" if datetime.now(timezone.utc)-b["observed"]>timedelta(days=7) else "Within 7 days",
                         "Export":b["preset"],"Lifetime as of":b["observed"],"Source timezone":b["zone"],
                         "Imported":b["imported"],"Reversed":b["reversed"],"Rows":len(b["records"]),
                         "Unmatched":sum(not x["item"] for x in b["records"])})

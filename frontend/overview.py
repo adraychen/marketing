@@ -11,13 +11,14 @@ from frontend.client import APIError, call
 from frontend.overview_data import (KPI, ORGANIC_COLUMNS, PAID_COLUMNS, SYNC_COLUMNS, card_value,
                                     organic_details, organic_rows, paid_rows, sync_rows, visits_csv)
 
-PERIODS = ("Last 7 days", "Last 30 days", "Last 90 days", "Lifetime", "Custom date range")
+from backend.metrics import PERIODS, completed_window
 COLORS = {"Total": "#17283b", "Google Ads": "#5367c8", "Meta Ads": "#007f78",
           "Reddit Ads": "#c07827", "ChatGPT Ads": "#aa4b7b"}
 
 
 def reporting_dates(base):
-    end = datetime.now(REPORT_ZONE).date() - timedelta(days=1)
+    today = datetime.now(REPORT_ZONE).date()
+    end = today - timedelta(days=1)
     title, controls = st.columns([1, 2.5], vertical_alignment="center")
     title.title("Overview")
     preset = controls.radio("Reporting period", PERIODS, horizontal=True, index=1,
@@ -29,8 +30,7 @@ def reporting_dates(base):
             st.info("Select a start and end date.")
             return None
         return dates
-    start = None if preset == "Lifetime" else end - timedelta(days=int(preset.split()[1]) - 1)
-    return start, end
+    return completed_window(preset,today)
 
 
 def navigate(base, target, start, end):
@@ -39,13 +39,12 @@ def navigate(base, target, start, end):
         st.session_state[f"connections:{org}"] = True
         return
     st.session_state[f"nav:{org}"] = target
-    # Detail endpoints retain their existing 366-day maximum.
-    start = max(start, end - timedelta(days=365))
     if target == "Paid Advertising":
+        start = max(start, end - timedelta(days=365))
         st.session_state[f"paid:{org}"] = "All Paid"
         st.session_state["paid-window:" + base] = (start, end)
     else:
-        st.session_state[f"organic-platform:{base}"] = "All Organic"
+        st.session_state[f"organic:{base}:platform"] = "All Organic"
         st.session_state[f"organic-range:{base}"] = "Custom"
         st.session_state["organic-window:" + base] = (start, end)
 
@@ -92,7 +91,7 @@ def cards(report):
         for col, (field, (label, help_text)) in zip(st.columns(6, gap="small"), KPI.items()):
             before = report["prior"].get(field)
             delta = None
-            if before:
+            if before and report["values"][field] is not None:
                 delta = f"{(report['values'][field] - before) / before:+.1%}"
                 help_text += " Change from the preceding equal-length period."
             col.metric(label, card_value(report, field), delta, border=True, help=help_text)
@@ -190,7 +189,7 @@ def show(base, mode):
     if "attribution" in report:
         sales_channels(report)
     if (end - start).days > 365:
-        st.caption("Overview includes the full selection. Detail pages open the last 366 days.")
+        st.caption("Overview includes the full selection. All Paid opens the last 366 days. Meta Ads supports Lifetime.")
     for title, action, target, columns, rows in (
             ("Paid advertising", "View Paid Ads", "Paid Advertising", PAID_COLUMNS, paid_rows),
             ("Organic content", "View Organic Marketing", "Organic Marketing", ORGANIC_COLUMNS, organic_rows)):

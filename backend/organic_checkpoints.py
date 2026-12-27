@@ -103,10 +103,19 @@ def collect(client, org, source, account, credential, version):
                     repo.write_snapshot(cur,org,item["id"],now.date(),version,metrics,checkpoint=True)
                 imported += 1
             if set(metrics["availability"].values()) & {"Authentication failed","Rate limited"}:
+                failed = max(1, failed)
                 break
         except (ContentError,httpx.HTTPError,ValueError,KeyError,TypeError):
             failed += 1
     return imported,failed
+
+
+def record_scan(org, source, outcome):
+    imported, failures = outcome
+    status = ("partial" if imported else "failed") if failures else "succeeded"
+    repo.sync_status(org, source+"_checkpoints", status, imported,
+                     "Hourly discovery and due snapshots. "+("Incomplete scan." if failures else "Only due readings counted."))
+    return outcome
 
 
 def checkpoints():
@@ -120,15 +129,19 @@ def checkpoints():
         lock.execute("select pg_try_advisory_xact_lock(hashtextextended(%s,0)) as acquired",(f"content:{org}",))
         if not lock.fetchone()["acquired"]:
             return 0
-        fb = collect(client,org,"facebook",page,token,version)
+        fb = record_scan(org,"facebook",collect(client,org,"facebook",page,token,version))
         print("Facebook checkpoint observations and failures",fb)
         if environment("CONTENT_INSTAGRAM_SYNC_ENABLED").lower()!="true":
             return int(bool(fb[1]))
         fallback = environment("CONTENT_INSTAGRAM_ACCESS_TOKEN")
         def identify(auth):
             return (environment("CONTENT_INSTAGRAM_ACCOUNT_ID") or instagram.account(client,page,auth,version),auth)
-        account,credential = instagram.authorized_read(token or fallback,fallback,identify)
-        ig = collect(client,org,"instagram",account,credential,version)
+        try:
+            account,credential = instagram.authorized_read(token or fallback,fallback,identify)
+            ig = collect(client,org,"instagram",account,credential,version)
+        except (ContentError,httpx.HTTPError,ValueError,KeyError,TypeError):
+            ig = (0,1)
+        record_scan(org,"instagram",ig)
         print("Instagram checkpoint observations and failures",ig)
         return int(bool(fb[1] or ig[1]))
 

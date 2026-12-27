@@ -517,10 +517,14 @@ def main(argv=None, platforms=None):
         if "shopify" in selected:
             failed |= commerce_sync(client, org, shop, shop_token, shop_client_id, shop_client_secret, days)
             if environment("SHOPIFY_SESSIONS_ENABLED").lower() in {"1", "true", "yes"}:
-                from backend.shopify_sessions import sync as sync_sessions
+                from backend.shopify_sessions import HistoricalRevision, sync as sync_sessions
                 try:
                     token = shop_token or shopify_token(client, shop, shop_client_id, shop_client_secret)
                     finish(org, "shopify_sessions", "succeeded", sync_sessions(client, org, shop, token, days))
+                except HistoricalRevision as exc:
+                    # Validated append-only history. Keep the discrepancy visible without
+                    # failing the independent daily reporting jobs.
+                    finish(org, "shopify_sessions", "partial", exc.matched, message=str(exc))
                 except ContentError as exc:
                     failed |= finish(org, "shopify_sessions", "failed",
                                      message=f"Check read_reports and Shopify sessions. {message(exc)}")

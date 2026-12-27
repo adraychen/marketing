@@ -77,6 +77,8 @@ def fetch(base):
                 rows.append({'Platform': platform, 'Data': label,
                              'Result': sync_result(r.get('status'), r.get('records'), r.get('message')),
                              'Records': r.get('records'), 'Last run': r.get('finished_at'),
+                             'Execution': r.get('execution'), 'Last skipped': r.get('last_skipped_at'),
+                             'Latest skip reason': r.get('latest_skip_reason'),
                              'Last success (available history)': r.get('last_success_at'), 'Details': r.get('message')})
     tiktok = read('/tiktok-ads/status')
     if tiktok is not None:

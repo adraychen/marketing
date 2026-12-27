@@ -41,6 +41,13 @@ def insert_days(cur, org, shop, zone, opened, counts):
         [(org, shop, zone, opened, day, n, completed) for day, (n, completed) in counts.items()])
 
 
+class HistoricalRevision(ContentError):
+    """All requested days exist, but the append-only legacy readings differ."""
+    def __init__(self, matched, total):
+        self.matched = matched
+        super().__init__(f"Shopify revised {total-matched}/{total} legacy session days. Original readings retained. Human sessions sync separately.")
+
+
 def sync(client, org, shop, token, days):
     with database() as cur:
         cur.execute("""select timezone from marketing_commerce_coverage
@@ -66,6 +73,8 @@ def sync(client, org, shop, token, days):
                        where organization_id=%s and shop=%s and timezone=%s and shop_opened=%s
                        and day between %s and %s""", (org, shop, zone, opened, first, last))
         reviewed = {r["day"]: (r["sessions"], r["completed"]) for r in cur.fetchall()}
+    if reviewed.keys() != counts.keys():
+        raise ContentError("Incomplete saved Shopify session coverage.")
     if reviewed != counts:
-        raise ContentError("Shopify revised historical session counts. Saved days retained for review.")
+        raise HistoricalRevision(sum(reviewed[d] == counts[d] for d in counts), len(counts))
     return len(counts)

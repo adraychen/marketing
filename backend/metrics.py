@@ -1,5 +1,16 @@
 from datetime import timedelta
 
+PERIODS = ("Last 7 days", "Last 30 days", "Last 90 days", "Lifetime", "Custom date range")
+
+
+def completed_window(preset, today):
+    end = today - timedelta(days=1)
+    if preset == "Lifetime":
+        return None, end
+    if preset not in PERIODS[:3]:
+        raise ValueError("Custom dates require explicit bounds.")
+    return today - timedelta(days=int(preset.split()[1])), end
+
 
 def previous_period(start, end):
     return start - (end - start + timedelta(days=1)), start - timedelta(days=1)

@@ -13,6 +13,7 @@ from frontend.organic_dashboard import ordered_rows
 
 PUBLICATION_VIEWS = True
 ENGAGEMENT_SCOPE = True
+SYNC_COVERAGE = True
 
 def comparisons(report):
     for r in report["platforms"]:
@@ -40,9 +41,10 @@ def show(base,org_id,can_edit):
     catalog=call(route)
     end=date.fromisoformat(window["end"])
     lifetime=not window["start"]
-    start=min([local_day(i.get("published_at")) or end for i in catalog["items"]]+[end]) if lifetime else date.fromisoformat(window["start"])
-    st.session_state["paid-saved:"+base]=(start,end)
     platform=st.radio("Organic platform",["All Organic","Meta","Facebook","Instagram","Reddit","Shopify Blog"],horizontal=True,key=prefix+":platform")
+    from frontend.organic_data import scoped_items
+    start=min([local_day(i.get("published_at")) or end for i in scoped_items(catalog["items"],platform)]+[end]) if lifetime else date.fromisoformat(window["start"])
+    st.session_state["paid-saved:"+base]=(max(start,end-timedelta(days=365)),end)
     a,b=st.columns(2)
     recent=a.radio("Content publication",["All publication dates","Published during selected dates"],horizontal=True)== "Published during selected dates"
     snapshots=b.radio("Content performance basis",["Selected Period Performance","Lifetime Performance"],
@@ -201,7 +203,13 @@ def show(base,org_id,can_edit):
         st.caption("For video recommendations choose Reels under Compare. This uses lifetime readings at the social cutoff and selected-date business outcomes.")
     analysis(base,report,filters,prefix,organic=True)
     with st.expander("Data availability and synchronization"):
+        st.caption("Worker scans check due posts hourly. Full imports run daily. Skipped attempts are separate from processed runs. Stale after 3 hours for scans or 48 hours for daily imports. Legacy Shopify sessions are separate from Website Visits.")
         views.table(report["sources"])
+        batches = report.get("suite",{}).get("CSV batches",[])
+        for name in ("facebook","instagram"):
+            active = next((b for b in batches if b["Platform"]==name and not b["Reversed"]),None)
+            if active:
+                st.caption(f"{name.title()} manual CSV · Latest active import {active['Imported']} · Observed {active['Lifetime as of']} · {active['Rows']} rows · {active.get('Refresh status','Check date')}. Historical reports still apply the selected cutoff.")
         if report.get("availability"):
             st.caption("Latest field checks through the selected end. Earlier successful readings remain available with their original times.")
             views.table(report["availability"])

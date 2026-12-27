@@ -111,12 +111,13 @@ def collect_sync_results():
 
 
 def sync_status(org, source, status, records=0, message=None):
+    results = _manual_runs.get()
+    origin = "Manual" if results is not None else "Worker"
     with database() as cur:
         cur.execute("""
             insert into marketing_content_sync_runs (organization_id,source,status,records,message)
             values (%s,%s,%s,%s,%s)
-        """, (org, source, status, records, message))
-    results = _manual_runs.get()
+        """, (org, source, status, records, f"[{origin}] {message or ''}".strip()))
     if results is not None:
         results[source] = {"status": status, "message": message, "records": records}
 
@@ -154,9 +155,22 @@ def catalog(org):
         """, (org,))
         items = cur.fetchall()
         cur.execute("""
-            select distinct on (source) source,status,records,message,finished_at,
+            select distinct on (source) source,status,records,
+                case when left(message,8) in ('[Manual]','[Worker]') then nullif(trim(substr(message,9)),'')
+                     else message end as message,finished_at,
+                case when status='skipped' then 'Unavailable'
+                     when finished_at < now() - case when source like '%%_checkpoints' then interval '3 hours'
+                                                     else interval '48 hours' end then 'Stale'
+                     when status='failed' then 'Check last success'
+                     when status='partial' then 'Partial' else 'Current' end as freshness,
+                case when message like '[Manual]%%' then 'Manual'
+                     when message like '[Worker]%%' then 'Worker' else 'Unrecorded' end as execution,
+                max(finished_at) filter (where status='skipped') over (partition by source) as last_skipped_at,
+                first_value(case when status='skipped' then message end)
+                    over (partition by source order by finished_at desc) as latest_skip_reason,
                 max(finished_at) filter (where status='succeeded') over (partition by source) as last_success_at
-            from marketing_content_sync_runs where organization_id=%s order by source,finished_at desc
+            from marketing_content_sync_runs where organization_id=%s
+            order by source,(status='skipped'),finished_at desc
         """, (org,))
         return {"campaigns": campaigns, "items": items, "sources": cur.fetchall()}
 

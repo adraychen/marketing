@@ -55,7 +55,7 @@ def runs(cur, org, ranges, account_id=""):
         union all select 'ChatGPT Ads',status,finished_at from marketing_chatgpt_ads_sync_runs join tenant using(organization_id)
         ) select distinct on(source) source,status,
            max(finished_at) filter(where status='succeeded') over(partition by source) as success
-           from runs order by source,finished_at desc""", (org,list(meta_accounts.selected(account_id))))
+           from runs order by source,(status='skipped'),finished_at desc""", (org,list(meta_accounts.selected(account_id))))
     result = {r["source"]: r for r in cur.fetchall()}
     # A more recent success on the other account must not mask a failure.
     cur.execute("""select distinct on(account_id) account_id,status,finished_at
