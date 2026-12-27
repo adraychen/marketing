@@ -135,7 +135,7 @@ def app():
             return
         from frontend import organic_report
         show = organic_report.show
-        if not getattr(organic_report,"SYNC_COVERAGE",False):
+        if not getattr(organic_report,"FACEBOOK_VIEW_SPLIT",False):
             from runpy import run_path
             show = run_path(str(Path(__file__).with_name("organic_report.py")))["show"]
         show(base, org_id=org_id, can_edit=mode == "live" and org.get("role") == "admin")

@@ -511,8 +511,15 @@ def count_value(value):
 
 
 def media_view_segments(entry):
-    """Accept only an explicit non-ad bucket from the is_from_ads request."""
+    """Read explicit lifetime buckets. Missing dimensions never imply zero."""
     buckets = []
+    # Page Post Insights puts the dimension beside each value. insight_value()
+    # alone reads only the last value and discards this dimension.
+    rows = entry.get("values")
+    if isinstance(rows,list):
+        for row in rows:
+            if isinstance(row,dict) and "is_from_ads" in row:
+                buckets.append((row["is_from_ads"],row.get("value")))
     value = insight_value(entry)
     if isinstance(value, dict):
         distribution = value.get("is_from_ads", value)
@@ -542,13 +549,13 @@ def organic_media_views(entry):
 
 
 def facebook_metrics(client, post, token, version, *, availability=None, video_id=None, content_type=None,
-                     diagnostics=None):
+                     diagnostics=None, views_only=False):
     endpoint = f"https://graph.facebook.com/{version}/{post}"
     states = availability if availability is not None else {}
     results = {}
     read = facebook_reader(client, token, states, diagnostics)
 
-    for field in ("reactions", "comments", "shares"):
+    for field in (() if views_only else ("reactions", "comments", "shares")):
         expression = field if field == "shares" else f"{field}.limit(0).summary(true)"
         data = read(endpoint, {"fields": expression}, field).get(field)
         if isinstance(data, dict):
@@ -558,8 +565,8 @@ def facebook_metrics(client, post, token, version, *, availability=None, video_i
             if type(count) is int and count >= 0:
                 results[field] = count
                 states[field] = "Reported"
-    requests = [(f"{endpoint}/insights", metric) for metric in META_METRICS]
-    if video_id:
+    requests = [(f"{endpoint}/insights", metric) for metric in (("post_media_view",) if views_only else META_METRICS)]
+    if video_id and not views_only:
         requests.extend((f"https://graph.facebook.com/{version}/{video_id}/video_insights", metric)
                         for metric in (META_REEL_METRICS if content_type == "reel" else META_VIDEO_METRICS))
     for url, metric in requests:
@@ -569,6 +576,10 @@ def facebook_metrics(client, post, token, version, *, availability=None, video_i
         for entry in read(url, params, metric).get("data", []):
             if not isinstance(entry, dict) or entry.get("name", metric) != metric or entry.get("period") not in (None, "lifetime"):
                 states[metric] = "Unexpected metric or period"
+                continue
+            if metric=="post_media_view" and any(isinstance(x,dict) and "is_from_ads" in x
+                                                 for x in (entry.get("values") or [])):
+                states[metric]="Unexpected breakdown"
                 continue
             value = insight_value(entry)
             if value == {}:
@@ -580,7 +591,7 @@ def facebook_metrics(client, post, token, version, *, availability=None, video_i
                 break
             elif value is not None:
                 states[metric] = "Invalid metric value"
-    if "reactions" not in results and states.get("reactions") != "Authentication failed":
+    if not views_only and "reactions" not in results and states.get("reactions") != "Authentication failed":
         metric = "post_reactions_by_type_total"
         for entry in read(f"{endpoint}/insights", {"metric": metric, "period": "lifetime"}, metric).get("data", []):
             if not isinstance(entry, dict) or entry.get("name", metric) != metric or entry.get("period") not in (None, "lifetime"):
@@ -595,21 +606,21 @@ def facebook_metrics(client, post, token, version, *, availability=None, video_i
     split = "post_media_view_organic"
     body = read(f"{endpoint}/insights", {"metric": "post_media_view", "period": "lifetime",
                                          "breakdown": "is_from_ads"}, split)
-    for entry in body.get("data", []):
-        if not isinstance(entry, dict) or entry.get("name", "post_media_view") != "post_media_view" or entry.get("period") not in (None, "lifetime"):
-            continue
-        segments = media_view_segments(entry)
+    entries = [entry for entry in body.get("data", []) if isinstance(entry,dict)
+               and entry.get("name","post_media_view")=="post_media_view"
+               and entry.get("period") in (None,"lifetime")]
+    if entries:
+        segments = media_view_segments(entries[0]) if len(entries)==1 else {}
         if segments:
             results.update(ad_segments=segments, breakdown="is_from_ads")
-        if "ad" in segments:
-            results["post_media_view_paid"] = segments["ad"]
-        organic = segments.get("non_ad")
-        if organic is not None:
-            results[split] = organic
-            states[split] = "Reported"
-            break
-        else:
-            states[split] = NO_NON_AD_BUCKET
+        for dimension,key in (("non_ad",split),("ad","post_media_view_paid")):
+            if dimension in segments:
+                results[key] = segments[dimension]
+                states[key] = "Reported"
+            else:
+                states[key] = NO_NON_AD_BUCKET if key==split else "No explicit ad bucket returned"
+    if views_only:
+        return results
     if version=="v26.0" and content_type=="reel":
         key="follower_distribution"
         audience=read(f"{endpoint}/insights",{"metric":"post_media_view","period":"lifetime",

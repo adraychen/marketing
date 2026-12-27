@@ -360,14 +360,14 @@ def evidence(report,level,objective):
             items.append({"alias":alias,"platform":r["Platform"],"format":r["Creative"],
                           "collection":r["Collection"],"themes":r["CTA / themes"],
                           "values":{k:v for k,v in r.items() if isinstance(v,(int,float))
-                                    and k not in ("CSV unsplit views","IG all surfaces incl ads","Selected organic views")
+                                    and k not in ("CSV unsplit views","IG all surfaces incl ads","Selected organic views","Selected paid views")
                                     and not k.startswith("IG total ") and "unsplit" not in k
                                     and "reach" not in k.lower() and "scope unknown" not in k}})
         # All-surface counts overlap other platforms. Render them locally in a typed table.
         if not items:
             raise ValueError("No measured Reels for this selection.")
         return {"scope":{"basis":"Lifetime at observation. Spend and business outcomes use selected dates."},
-                "limits":"Never interpret combined interactions as organic or add components to aggregate counts.",
+                "limits":"Never interpret combined interactions as organic or add components to aggregate counts. Facebook API and CSV views overlap. Prefer direct API segments. Never infer missing segments or allocate differences.",
                 "objective":objective,"comparison":level,"sections":SECTIONS,"items":items},labels
     records=report["platforms"] if level=="Platforms" else report["linked"] if level=="Original vs paid" else report["rows"]
     if level in ("Citizen models","Caption themes","Promotion candidates"):
@@ -381,7 +381,7 @@ def evidence(report,level,objective):
         kind=str(r.get("Content type")).lower()
         sample={"alias":alias,"platform":r["Platform"],"format":kind if kind in known else "unknown",
                 "published":r.get("Publication date (UTC)"),"observed":r.get("Observed at (UTC)")}
-        fields=FIELDS+("Age at observation (days)","Views per day","Engagements per day","Combined Views per day",
+        fields=FIELDS+("Age at observation (days)","Views per day","Engagements per day","Combined Views per day","Paid views",
                        "Combined link clicks","Paid conversations started","Paid landing page views","Paid verified enquiries",
                        "Paid Shopify orders","Paid Shopify sales CAD","Paid impressions","Paid clicks","Paid spend CAD","Organic lifetime views","Combined lifetime views","Combined views","Combined reactions","Combined comments","Combined shares")
         sample["values"]={k:r[k] for k in fields if isinstance(r.get(k),(int,float))}
@@ -397,6 +397,9 @@ def evidence(report,level,objective):
             sample["observed_subtotals"] = [x for x in report.get("observed_summary",[]) if x["Platform"]==r["Platform"]]
             sample["publication_views"] = [x for x in report.get("suite",{}).get("Publication views",[]) if x["Platform"]==r["Platform"]]
         if "Full caption" in r:
+            if r["Platform"]=="Facebook":
+                sample["paid_view_span"]=[r.get("Paid views from UTC"),r.get("Paid views through UTC")]
+                sample["view_sources"]=[r.get("Organic view source"),r.get("Paid view source"),r.get("View reconciliation")]
             sample.update(obs.features(r["Full caption"]))
             sample["view_span"] = [r.get("Views from UTC"),r.get("Views through UTC")]
             sample["combined_span"] = [r.get("Combined Views from UTC"),r.get("Combined Views through UTC")]
@@ -409,7 +412,7 @@ def evidence(report,level,objective):
     return {"scope":{k:v for k,v in scope.items() if k not in ("content","formats")},"objective":objective,
             "comparison":level,"sections":SECTIONS,"items":samples,
             "limits":"Never count combined or all-surface views as organic or add overlapping sources. Lifetime readings are not period activity. Disclose partial coverage and CSV age. Facebook Page video, post views and search impressions are distinct. "
-            "Never treat combined or unknown reach and interactions as organic. Never sum or subtract reach or add components to totals. "
+            "Never infer missing Facebook view buckets, allocate differences or add paid or organic views to combined views. Never treat combined or unknown reach and interactions as organic. Never sum or subtract reach or add components to totals. "
             "GA4 article engagement uses sessions, social engagement uses compatible views. Shopify uses tagged last visits. "
             "Compare formats, Citizen references and caption themes only across similar ages, scopes and spans. Give sample sizes. "
             "Treat themes as hypotheses. Never recommend boosting on lifetime totals or mixed delivery alone. "

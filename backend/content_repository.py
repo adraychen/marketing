@@ -158,7 +158,8 @@ def catalog(org):
             select distinct on (source) source,status,records,
                 case when left(message,8) in ('[Manual]','[Worker]') then nullif(trim(substr(message,9)),'')
                      else message end as message,finished_at,
-                case when status='skipped' then 'Unavailable'
+                case when source='facebook_view_backfill' then 'One-time catch-up'
+                     when status='skipped' then 'Unavailable'
                      when finished_at < now() - case when source like '%%_checkpoints' then interval '3 hours'
                                                      else interval '48 hours' end then 'Stale'
                      when status='failed' then 'Check last success'

@@ -14,6 +14,7 @@ from frontend.organic_dashboard import ordered_rows
 PUBLICATION_VIEWS = True
 ENGAGEMENT_SCOPE = True
 SYNC_COVERAGE = True
+FACEBOOK_VIEW_SPLIT = True
 
 def comparisons(report):
     for r in report["platforms"]:
@@ -112,16 +113,24 @@ def show(base,org_id,can_edit):
             value = row.get(k)
             return ("N/A" if value is None else f"{value:,.0f}") + " · " + row[k+" coverage"]
         st.caption(row["Platform"]+" · "+row["Basis"]+" · "+str(row["Cohort"])+" publications in cohort")
-        a,b,c=st.columns(3)
+        split = row["Platform"]=="Facebook" and "Paid views" in row
+        columns = st.columns(4 if split else 3)
+        a,b,c=columns[0],columns[1],columns[-1]
         a.metric("Published reels",row["Published reels"] if row["Published reels"] is not None else "N/A",border=True)
         b.metric("Organic views",reading("Organic views"),border=True)
         c.metric(metric,reading(metric),border=True)
+        if split:
+            columns[2].metric("Paid views",reading("Paid views"),border=True)
+            if row.get("Paid source"):
+                st.caption(f"{row['Paid source']} · Last paid reading {row['Last paid UTC']}")
+            if row.get("Source differences"):
+                st.caption(f"Meta reported different combined and split totals for {row['Source differences']} publications. No difference was allocated. See View reconciliation in Distribution.")
         if row.get("Combined or all-surface API UTC"):
             st.caption(metric+" · Graph API · Last reading "+row["Combined or all-surface API UTC"])
         if row["Organic source"]:
             st.caption(row["Organic source"]+" · Last organic reading "+str(row["Last reading UTC"])+
                        " · Coverage is measured publications / cohort. Partial values are subtotals."+
-                       (" Refresh CSV manually for newer readings." if "CSV" in row["Organic source"] else ""))
+                       (" CSV supplies missing lifetime readings only." if "CSV" in row["Organic source"] else ""))
     engagement = report.get("suite",{}).get("Engagement summary",[])
     if engagement:
         st.caption("Organic social interactions · Instagram API net interactions exclude ads. Facebook CSV reactions, comments and shares are unsplit. Clicks are separate. Partial counts are subtotals.")
@@ -160,7 +169,11 @@ def show(base,org_id,can_edit):
             views.table([r for r in kpis if r["Current"] is not None or r["Previous"] is not None])
     if report.get("suite"):
         from frontend import reels
-        reels.show(report,route,can_edit)
+        show_reels=reels.show
+        if not getattr(reels,"FACEBOOK_VIEW_SPLIT",False):
+            from runpy import run_path
+            show_reels=run_path(reels.__file__)["show"]
+        show_reels(report,route,can_edit)
     st.subheader("Detailed performance")
     st.caption("Combined includes paid delivery. Period counters show observed net changes only, from publication or the first observation in range. Partial spans exclude unobserved time. Website and enquiry dates follow the selected period.")
     detail=ordered_rows(rows)

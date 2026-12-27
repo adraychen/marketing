@@ -125,6 +125,10 @@ def measure(row, samples, first, end, lifetime=False):
                 if any(b[1] < a[1] for a, b in zip(points, points[1:])):
                     status += " (intermediate decline, endpoints only)"
         row[k] = value
+        if k == "Paid views":
+            row["Paid views from UTC"] = begin.isoformat() if begin else None
+            row["Paid views through UTC"] = last.isoformat()
+            row["Paid view source"] = "Graph API"
         spans[k] = (begin, last)
         audit.append({"Metric": k, "Value": value, "Coverage": status,
                       "From UTC": begin.isoformat() if begin else None, "Through UTC": last.isoformat(),
@@ -244,7 +248,7 @@ def groups(rows, dimension):
         result = {"Platform":platform, dimension:name, "Publications in sample":len(records),
                   "Published in period":sum(r["Published in period"] for r in records)
                       if all(r.get("Published in period") is not None for r in records) else None}
-        for key in (MEDIA,"Combined views","Total engagements","Combined reactions",
+        for key in (MEDIA,"Combined views","Paid views","Total engagements","Combined reactions",
                     "Tagged sessions","Verified organic enquiries","Shopify orders","Shopify revenue"):
             values = [r[key] for r in records if r.get(key) is not None]
             result[key] = sum(values) if values else None

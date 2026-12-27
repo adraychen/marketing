@@ -184,6 +184,7 @@ def post_insights(client, org, page, token, version):
     records, failures, first_error = 0, 0, None
     restricted_fields = set()
     missing_breakdowns = 0
+    missing_paid = 0
     for post in posts:
         try:
             availability, diagnostics = {}, {}
@@ -202,6 +203,8 @@ def post_insights(client, org, page, token, version):
                 if key not in metrics and key not in optional_restrictions
             }
             split_state = availability.get("post_media_view_organic")
+            if "post_media_view_organic" in metrics and "post_media_view_paid" not in metrics:
+                missing_paid += 1
             if errors or not metrics:
                 failures += 1
                 first_error = first_error or next((diagnostics.get(k, v) for k, v in availability.items()
@@ -227,8 +230,10 @@ def post_insights(client, org, page, token, version):
         except SOURCE_ERRORS as exc:
             failures += 1
             first_error = first_error or message(exc)
-    status = "failed" if not records else "partial" if failures or missing_breakdowns else "succeeded"
+    status = "failed" if not records else "partial" if failures or missing_breakdowns or missing_paid else "succeeded"
     messages = [first_error] if first_error else []
+    if missing_paid:
+        messages.append(f"Paid bucket unavailable on {missing_paid} posts with organic readings.")
     if missing_breakdowns:
         messages.append(f"Organic breakdown unavailable for {missing_breakdowns} of {records} imported posts.")
     if restricted_fields:

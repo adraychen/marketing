@@ -63,6 +63,7 @@ def build(report, details, batches, corrections, f, delivery=None):
             continue
         history.append({"Batch":str(b["batch"]),"Platform":b["platform"],"Account":b["account"],
                         "Collection":"Manual", "Refresh status":"Reversed" if b["reversed"] else
+                        "Backup observation" if b["platform"]=="facebook" else
                         "Review for refresh" if datetime.now(timezone.utc)-b["observed"]>timedelta(days=7) else "Within 7 days",
                         "Export":b["preset"],"Lifetime as of":b["observed"],"Source timezone":b["zone"],
                         "Imported":b["imported"],"Reversed":b["reversed"],"Rows":len(b["records"]),
@@ -85,6 +86,7 @@ def build(report, details, batches, corrections, f, delivery=None):
             for label,value in data.items():
                 observed[label] = (value,stamp)
         mapping = ({"Combined views":"Views","Combined unique viewers":"Viewers",MEDIA:"Views from Organic posts",
+                    "Paid views":"Views from Boosted posts",
                     "Combined reactions":"Reactions","Combined comments":"Comments","Combined shares":"Shares",
                     "Combined average watch time (ms)":"Average Seconds viewed","Combined watch time (ms)":"Seconds viewed"}
                    if fb else {"IG total views (all surfaces)":"Views","IG total likes (all surfaces)":"Likes",
@@ -109,7 +111,7 @@ def build(report, details, batches, corrections, f, delivery=None):
                 if "(ms)" in label and a is not None:
                     a /= 1000
                 v=fields[field]
-                comparable = fb and a is not None and utc(t)==b["observed"] and field=="Views"
+                comparable = fb and a is not None and utc(t)==b["observed"] and field in ("Views","Views from Organic posts","Views from Boosted posts")
                 comparison.append({**key,"Metric":field,"API definition":label if label!=REACH else "IG estimated reach","API":a,"API UTC":t,"CSV":v,
                     "Absolute difference":abs(v-a) if comparable else None,
                     "Difference %":100*(v-a)/a if comparable and a else None,
@@ -140,6 +142,9 @@ def build(report, details, batches, corrections, f, delivery=None):
                **csv_fields(values,times,fb),
                "CSV organic views":values.get("Views from Organic posts") if fb else None,
                "CSV boosted views":values.get("Views from Boosted posts") if fb else None,
+               "CSV boosted as of":times.get("Views from Boosted posts") if fb else None,
+               "API paid UTC":r.get("Paid views through UTC") if fb else None,
+               "API organic UTC":r.get("Views through UTC"),
                "CSV unsplit views":values.get("Views"),"CSV viewers":values.get("Viewers"),"CSV reach":values.get("Reach"),
                "CSV 3s views":three,"CSV 3s view ratio %":100*three/values["Views"] if fb and three is not None and values.get("Views") and times["Views"]==times["3-second video views"] else None,
                "API average (s)":seconds(avg),"API total (s)":seconds(total),"CSV average (s)":csv_avg,"CSV total (s)":values.get("Seconds viewed"),
@@ -177,7 +182,7 @@ def build(report, details, batches, corrections, f, delivery=None):
     for (platform,field,name),rows in groups.items():
         entry={"Platform":platform,"Dimension":field,"Group":name,"Sample":len(rows),
                "Caution":"Small sample" if len(rows)<5 else "Check age and delivery before comparing"}
-        for key in ("API organic views","CSV organic views","CSV boosted views",
+        for key in ("API organic views","API paid views","CSV organic views","CSV boosted views",
                     "API combined views","API watched % (derived)","CSV watched % (derived)","CSV 3s view ratio %","Period spend CAD"):
             readings=[r[key] for r in rows if r.get(key) is not None]
             entry["Median "+key]=median(readings) if readings else None
@@ -218,6 +223,33 @@ def select_views(report, f):
         source["Selected organic views"] = r.get(MEDIA)
         source["Organic view source"] = r.get("Organic view source")
         source["Organic through UTC"] = r.get("Views through UTC")
+        if key[0]=="Facebook":
+            if r.get("Paid views") is not None:
+                r["Paid view source"]="Graph API"
+            elif source.get("CSV boosted views") is not None:
+                stamp = utc(source["CSV boosted as of"]).isoformat()
+                r.update({"Paid views":source["CSV boosted views"],"Paid view source":"Business Suite CSV",
+                          "Paid views through UTC":stamp,"Paid views from UTC":r.get("Publication date (UTC)")})
+            source["Selected paid views"] = r.get("Paid views")
+            source["Paid view source"] = r.get("Paid view source")
+            source["Paid views through UTC"] = r.get("Paid views through UTC")
+            check = view_check(r)
+            source["View reconciliation"] = r["View reconciliation"] = check
+    for m in report["coverage"]:
+        if m["Basis"]==basis and m["Metric"]=="Paid views":
+            d=lookup.get((m["Platform"],m["Platform ID"]),{})
+            if d.get("Paid view source")=="Business Suite CSV":
+                m.update({"Value":d["Selected paid views"],"Through UTC":d["Paid views through UTC"],
+                          "Coverage":"Business Suite lifetime export","Observations":1})
+    for r in selected:
+        if r["Platform"]=="Facebook" and not f.snapshots:
+            r["View reconciliation"]=view_check(r)
+            if r.get(MEDIA) is not None:
+                r["Organic view source"]="Graph API"
+    for r in base:
+        source=lookup.get((r["Platform"],r["Platform ID"]))
+        if not source:
+            continue
         r = dict(r)
         annotate(r)
         for field in ("Organic interactions","Interaction source","Interactions through UTC","Engagement rate",
@@ -260,12 +292,28 @@ def select_views(report, f):
                  "First reading UTC":min(times).isoformat() if times else None,
                  "Last reading UTC":max(times).isoformat() if times else None}
         entry["Combined or all-surface API UTC"] = max(other_times).isoformat() if other_times else None
-        for metric,label in ((MEDIA,"Organic views"),(other,other)):
+        fields = [(MEDIA,"Organic views"),(other,other)]
+        if fb:
+            fields.append(("Paid views","Paid views"))
+            entry["Paid source"]=" + ".join(sorted({r["Paid view source"] for r in rows if r.get("Paid view source")})) or None
+            entry["Last paid UTC"]=max((r["Paid views through UTC"] for r in rows if r.get("Paid views through UTC")),default=None)
+            entry["Source differences"]=sum(r.get("View reconciliation")=="Reported totals differ" for r in rows)
+        for metric,label in fields:
             values = [r[metric] for r in rows if r.get(metric) is not None]
             entry[label] = sum(values) if values else None
             entry[label+" coverage"] = f"{len(values)}/{len(rows)}"
         summary.append(entry)
     report["suite"]["Publication views"] = summary
+
+
+def view_check(row):
+    if any(row.get(k) is None for k in (MEDIA,"Paid views","Combined views")):
+        return "Incomplete"
+    for endpoint in ("from UTC","through UTC"):
+        stamps=[row.get(k+endpoint) for k in ("Views ","Paid views ","Combined Views ")]
+        if not stamps[0] or len(set(stamps))!=1:
+            return "Separate observations"
+    return "Matched" if row[MEDIA]+row["Paid views"]==row["Combined views"] else "Reported totals differ"
 
 
 def qualify(report):

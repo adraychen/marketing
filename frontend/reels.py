@@ -58,6 +58,9 @@ def manage(route, sheets):
                 st.rerun()
 
 
+FACEBOOK_VIEW_SPLIT = True
+
+
 def show(report, route, can_edit):
     sheets=report["suite"]
     if "suite-result" in st.session_state:
@@ -66,15 +69,19 @@ def show(report, route, can_edit):
     st.caption("Lifetime readings at the social cutoff. Spend, tagged sessions, enquiries and orders use the selected dates. Publication filters select the cohort. Changed counters appear in Selected period. Instagram API views exclude ad interactions. CSV views remain independent.")
     rows=sheets["Reel performance"]
     if rows:
-        def total(k):
-            values=[r[k] for r in rows if r[k] is not None]
-            return (f"{sum(values):,.0f}" if values else "N/A",f"{len(values)} of {len(rows)} Reels")
-        cols=st.columns(4)
-        cols[0].metric("Reels in cohort",len(rows),border=True)
-        for col,key in zip(cols[1:],("CSV organic views","API combined views","API organic views")):
-            value,coverage=total(key)
-            col.metric(key,value,border=True,help=coverage)
-            col.caption(coverage)
+        for platform in dict.fromkeys(r["Platform"] for r in rows):
+            cohort=[r for r in rows if r["Platform"]==platform]
+            fields=["API organic views"]
+            if platform=="Facebook":
+                fields.extend(["API paid views","API combined views","CSV organic views"])
+            cols=st.columns(len(fields)+1)
+            cols[0].metric(platform+" Reels in cohort",len(cohort),border=True)
+            for col,key in zip(cols[1:],fields):
+                counts=[r[key] for r in cohort if r.get(key) is not None]
+                value=f"{sum(counts):,.0f}" if counts else "N/A"
+                coverage=f"{len(counts)} of {len(cohort)} {platform} Reels"
+                col.metric(key,value,border=True,help=coverage)
+                col.caption(coverage)
         views.table(rows,widget_key="suite:reels")
         with st.expander("Individual Reel and audience retention"):
             chosen=st.selectbox("Reel",rows,format_func=lambda r:r["Platform"]+" · "+r["Content"]+" · "+r["Platform ID"])
@@ -103,12 +110,12 @@ def show(report, route, can_edit):
         st.caption("No matching Reels.")
     with st.expander("Distribution, products and creative formats"):
         scope=st.radio("Distribution columns",["All","Organic","Paid","Combined"],horizontal=True)
-        keep={"Organic":["API organic views","CSV organic views","CSV organic as of"],
-              "Paid":["API paid views","CSV boosted views","Period spend CAD"],
+        keep={"Organic":["Selected organic views","Organic view source","Organic through UTC","API organic views","CSV organic views","CSV organic as of"],
+              "Paid":["Selected paid views","Paid view source","Paid views through UTC","API paid views","CSV boosted views","Period spend CAD"],
               "Combined":["API combined views","CSV unsplit views","CSV views as of"]}
         data=sheets["Distribution"]
         if scope!="All":
-            data=[{k:r[k] for k in ["Platform","Platform ID","Content","Collection","Creative","Promotion evidence",*keep[scope]]} for r in data]
+            data=[{k:r.get(k) for k in ["Platform","Platform ID","Content","Collection","Creative","Promotion evidence",*keep[scope]]} for r in data]
         report["scope"]["Distribution columns"]=scope
         sheets["Distribution selection"]=data
         views.table(data,widget_key="suite:distribution")
