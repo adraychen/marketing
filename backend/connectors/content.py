@@ -565,7 +565,11 @@ def facebook_metrics(client, post, token, version, *, availability=None, video_i
             if type(count) is int and count >= 0:
                 results[field] = count
                 states[field] = "Reported"
-    requests = [(f"{endpoint}/insights", metric) for metric in (("post_media_view",) if views_only else META_METRICS)]
+    from backend.suite import view_alias
+    parent = view_alias(post)
+    views = f"https://graph.facebook.com/{version}/{parent}" if parent else endpoint
+    requests = [(f"{views if metric=='post_media_view' else endpoint}/insights", metric)
+                for metric in (("post_media_view",) if views_only else META_METRICS)]
     if video_id and not views_only:
         requests.extend((f"https://graph.facebook.com/{version}/{video_id}/video_insights", metric)
                         for metric in (META_REEL_METRICS if content_type == "reel" else META_VIDEO_METRICS))
@@ -604,7 +608,7 @@ def facebook_metrics(client, post, token, version, *, availability=None, video_i
     # Keep the unbroken total even if the optional breakdown fails. Unique
     # viewers and post clicks do not support this breakdown.
     split = "post_media_view_organic"
-    body = read(f"{endpoint}/insights", {"metric": "post_media_view", "period": "lifetime",
+    body = read(f"{views}/insights", {"metric": "post_media_view", "period": "lifetime",
                                          "breakdown": "is_from_ads"}, split)
     entries = [entry for entry in body.get("data", []) if isinstance(entry,dict)
                and entry.get("name","post_media_view")=="post_media_view"
@@ -619,6 +623,8 @@ def facebook_metrics(client, post, token, version, *, availability=None, video_i
                 states[key] = "Reported"
             else:
                 states[key] = NO_NON_AD_BUCKET if key==split else "No explicit ad bucket returned"
+    if parent and ("post_media_view" in results or "ad_segments" in results):
+        results["view_post_id"] = parent
     if views_only:
         return results
     if version=="v26.0" and content_type=="reel":

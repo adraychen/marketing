@@ -41,6 +41,16 @@ def test_worker_projection(combined,organic,paid):
     assert reel_report.view_check(row)==("Matched" if organic+paid==combined else "Reported totals differ")
 
 
+def test_cover_views_use_parent():
+    def reply(req):
+        assert req.url.path=="/v26.0/1448087135051498_122118569349534005/insights"
+        return httpx.Response(200,json={"data":[{"name":"post_media_view","values":[{"value":0}]}]})
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client:
+        raw=facebook_metrics(client,"1448087135051498_1845299693477967","test","v26.0",views_only=True)
+    assert raw["view_post_id"]=="1448087135051498_122118569349534005"
+    assert raw["post_media_view"]==0 and "post_media_view_paid" not in raw
+
+
 def test_catchup_idempotent(monkeypatch):
     db=MagicMock()
     lock=db.return_value.__enter__.return_value

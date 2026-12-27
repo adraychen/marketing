@@ -19,6 +19,12 @@ PAGE_ALIASES = {"61596020173678": "1448087135051498"}
 POST_ALIASES = {("1448087135051498","122118569349534005"): "1845299693477967"}
 
 
+def view_alias(post):
+    """Only reviewed substory IDs have a different Page publication for views."""
+    return next((f"{page}_{parent}" for (page,parent),child in POST_ALIASES.items()
+                 if post == f"{page}_{child}"), None)
+
+
 def resolve(records, api, lookup):
     for row in records:
         pid = row["post"]

@@ -14,6 +14,7 @@ from backend.connectors.content import facebook_metrics
 from backend.content_jobs import environment
 from backend.organic_scope import REPORT_ZONE, FB_VIEW
 from backend.repositories import database
+from backend.suite import view_alias
 
 
 def catch_up():
@@ -29,14 +30,14 @@ def catch_up():
             print("Content sync busy. No catch-up attempted.")
             return
         posts = repo.read_items(lock,org,"facebook",page)
-        lock.execute("""select distinct item_id from marketing_content_metric_snapshots
+        lock.execute("""select distinct item_id,metrics->>'view_post_id' as view_post_id from marketing_content_metric_snapshots
             where organization_id=%s and api_version=%s and metrics->>'breakdown'='is_from_ads'
             and metrics->>'source'='Facebook Graph API' and metrics->>'period'='lifetime'
             and jsonb_typeof(metrics->'post_media_view_organic')='number'
             and jsonb_typeof(metrics->'post_media_view_paid')='number'
             and jsonb_typeof(metrics->'post_media_view')='number'""",(org,version))
-        done = {r["item_id"] for r in lock.fetchall()}
-        pending = [p for p in posts if p["id"] not in done]
+        done = {(r["item_id"],r.get("view_post_id")) for r in lock.fetchall()}
+        pending = [p for p in posts if (p["id"],view_alias(p.get("external_id"))) not in done]
         if not pending:
             print("No missing Facebook view splits.")
             return

@@ -10,6 +10,7 @@ from backend import content_repository, facebook_analytics, commerce
 
 
 def history(org, first, end, latest=False):
+    from backend.suite import view_alias
     from backend.overview_samples import extra_samples
     with database() as cur:
         cur.execute("""select id,source,source_account,external_id,data,published_at from marketing_content_items
@@ -32,6 +33,14 @@ def history(org, first, end, latest=False):
         k = item["id"]
         metadata = {field:item["data"].get(field) for field in ("message","caption","content_type","video_id","media_reference")}
         history=[r for r in observations[k] if not item["published_at"] or r["observed_at"]>=item["published_at"]]
+        parent = view_alias(item["external_id"]) if item["source"]=="facebook" else None
+        if parent:
+            # Never calculate a delta between a photo substory and its parent publication.
+            for snapshot in history:
+                metrics = snapshot["metrics"]
+                if metrics.get("view_post_id") != parent:
+                    for field in ("post_media_view","post_media_view_organic","post_media_view_paid","ad_segments"):
+                        metrics.pop(field,None)
         details[str(k)] = projected_details(dict(source=item["source"],daily=daily[k],metadata=metadata,history=history,
                                                 snapshots=[],links=[]),end)
         details[str(k)]["account"]=item["source_account"]
