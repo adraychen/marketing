@@ -27,6 +27,29 @@ def test_partial_zero_is_missing():
     assert not facebook_social(read,"url/42_1",{})
 
 
+@pytest.mark.parametrize("count",[0,3,"3"])
+def test_stream_fallback_without_comment_details(count):
+    states={}
+    def read(url,params,key):
+        states[key]="No data returned"
+        if url.endswith("/comments"):
+            assert params=={"filter":"stream","limit":0,"summary":"true"}
+            return {"summary":{"total_count":count},"data":[{"message":"ignored"}]}
+        assert key in ("comments","shares")
+        return {}
+    result=facebook_social(read,"url/42_1",states,comments_only=True)
+    assert result=={"comments":int(count),"social_post_id":"42_1"}
+
+
+def test_denied_comments_not_retried_or_zeroed():
+    states={}
+    def read(url,params,key):
+        assert url=="url/42_1"
+        states[key]="Permission unavailable"
+        return {"shares":{"count":1}} if key=="shares" else {}
+    assert facebook_social(read,"url/42_1",states,comments_only=True)=={"shares":1,"social_post_id":"42_1"}
+
+
 def test_independent_sources():
     t="2026-12-24T12:00:00+00:00"
     row={"Platform":"Facebook","Combined reactions":1,"Combined reactions UTC":t,

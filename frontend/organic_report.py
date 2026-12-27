@@ -15,6 +15,7 @@ PUBLICATION_VIEWS = True
 ENGAGEMENT_SCOPE = True
 SYNC_COVERAGE = True
 FACEBOOK_VIEW_SPLIT = True
+FACEBOOK_SOCIAL_COVERAGE = True
 
 def comparisons(report):
     for r in report["platforms"]:
@@ -145,7 +146,8 @@ def show(base,org_id,can_edit):
                     value = x[key]
                     label = "N/A" if value is None else str(value)
                     origin = f" · {x[key+' source']} · {x[key+' latest UTC']}" if value is not None else ""
-                    st.caption(f"{key} · {label} ({x[key+' coverage']}){origin}")
+                    title = "Total Social Interactions (Organic + Paid)" if key=="Combined social interactions" else key
+                    st.caption(f"{title} · {label} ({x[key+' coverage']}){origin}")
                 st.caption("Facebook organic and paid interactions are unavailable separately. Complete social totals exclude clicks and saves.")
         views.table(engagement)
         st.caption("Rates use matched observations only. Content reach has no verified organic split. CSV reach is unsplit. Reach is never added or subtracted. Independent shares and saves have unverified scope.")

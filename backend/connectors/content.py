@@ -557,12 +557,21 @@ def social_count(value):
     return value if type(value) is int and value >= 0 else None
 
 
-def facebook_social(read, endpoint, states):
+def facebook_social(read, endpoint, states, *, comments_only=False):
     results = {}
-    for field in ("reactions","comments","shares"):
+    for field in ("comments","shares","reactions"):
+        # During the catch-up only collect reactions when a same-reading total is possible.
+        if field=="reactions" and comments_only and not {"comments","shares"} <= results.keys():
+            if results:
+                results["social_post_id"] = endpoint.rsplit("/",1)[1]
+            return results
         expr = {"reactions":"reactions.limit(0).summary(true)",
                 "comments":"comments.filter(stream).limit(0).summary(true)", "shares":"shares"}[field]
         data = read(endpoint, {"fields":expr}, field).get(field)
+        if field=="comments" and states.get(field)=="No data returned" and (
+                not isinstance(data,dict) or not isinstance(data.get("summary"),dict)
+                or social_count(data["summary"].get("total_count")) is None):
+            data = read(endpoint+"/comments", {"filter":"stream","limit":0,"summary":"true"},field)
         if isinstance(data,dict):
             summary = data.get("summary")
             count = social_count(data.get("count") if field=="shares" else
@@ -609,7 +618,7 @@ def facebook_social(read, endpoint, states):
 
 
 def facebook_metrics(client, post, token, version, *, availability=None, video_id=None, content_type=None,
-                     diagnostics=None, views_only=False, social_only=False):
+                     diagnostics=None, views_only=False, social_only=False, comments_only=False):
     endpoint = f"https://graph.facebook.com/{version}/{post}"
     states = availability if availability is not None else {}
     results = {}
@@ -619,8 +628,8 @@ def facebook_metrics(client, post, token, version, *, availability=None, video_i
     parent = view_alias(post)
     views = f"https://graph.facebook.com/{version}/{parent}" if parent else endpoint
     if not views_only:
-        results.update(facebook_social(read, views, states))
-    if social_only:
+        results.update(facebook_social(read, views, states, comments_only=comments_only))
+    if social_only or comments_only:
         return results
     requests = [(f"{views if metric=='post_media_view' else endpoint}/insights", metric)
                 for metric in (("post_media_view",) if views_only else META_METRICS)]
