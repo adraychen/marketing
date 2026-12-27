@@ -1,5 +1,15 @@
 # Reporting calendar, lifetime and sync audit
 
+## Production acceptance
+
+Code releases 063ffbf and 0e8178c. Verified December 26, 2026 Toronto. No schema changes or forced imports.
+
+- **16 · High**. Live Overview showed 9 sessions on December 25, 140 for December 19–25 and 188 for November 27–December 3. The seven-day comparison was +59.1%. Historical organic December 1–24 compared with November 7–30. Its latest eligible reading was December 24 at 20:01 UTC. The later manual CSV was excluded.
+- **17 · High for available history**. All 765 lifetime Website Visits export dates matched Supabase individually, including 685 unavailable days and seven explicit zeros. Live totals matched the baseline below. The oldest retained order record dates to October 13, while confirmed order import starts October 18. The dedicated Meta report uses full precision. Rounding the three placement subtotals separately gives CAD 528.81, one cent below the correct total. Do not change delivery records to compensate.
+- **19 · High for operational dashboard feeds**. Render's scheduled December 26 20:00 EST run succeeded. The Instagram lifetime report reproduced the latest database observation at 2026-12-27 01:01:33.817596 UTC across an eight-item cohort. Its observation is newer than the completed-day cutoff by explicit selection. The hourly run started before deployment. Per-scan status rows and the revised handling of legacy session revisions have automated coverage only at this checkpoint. At the next normal hourly run check facebook_checkpoints and instagram_checkpoints. At the next 20 UTC run verify legacy revisions report partial only when all day keys exist. Do not force imports just for verification.
+
+149 targeted tests passed with disposable PostgreSQL. Follow-up Overview and refresh checks passed. One Streamlit navigation test exceeded its default three-second timeout and passed with a 20-second allowance. The live check also found a retained Overview module. The second release refreshed it and the same signed-in session showed the new history guidance. Prior report and AI tests cover shared scope/version handling. No new AI generation was requested.
+
 Baseline December 26, 2026 Toronto. Source definitions are inherited from OVERVIEW.md, META_PAID_ADS_SETUP.md, ORGANIC_DASHBOARD.md and UNIFIED_REPORTING.md through b44b26d. Recheck the following boundaries after reporting changes. Use stored data and fixed dates for regression checks.
 
 ## Business dates
