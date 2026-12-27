@@ -328,6 +328,8 @@ def organic(org,f):
         reel_report.select_views(result,f)
         from backend.reel_report import qualify
         qualify(result)
+        from backend import organic_engagement
+        organic_engagement.apply(result,f.snapshots)
         result["version"]=sha256(json.dumps(result,default=str,sort_keys=True).encode()).hexdigest()
     return result
 
@@ -358,11 +360,13 @@ def evidence(report,level,objective):
                           "collection":r["Collection"],"themes":r["CTA / themes"],
                           "values":{k:v for k,v in r.items() if isinstance(v,(int,float))
                                     and k not in ("CSV unsplit views","IG all surfaces incl ads","Selected organic views")
-                                    and not k.startswith("IG total ")}})
+                                    and not k.startswith("IG total ") and "unsplit" not in k
+                                    and "reach" not in k.lower() and "scope unknown" not in k}})
         # All-surface counts overlap other platforms. Render them locally in a typed table.
         if not items:
             raise ValueError("No measured Reels for this selection.")
         return {"scope":{"basis":"Lifetime at observation. Spend and business outcomes use selected dates."},
+                "limits":"Never interpret combined interactions as organic or add components to aggregate counts.",
                 "objective":objective,"comparison":level,"sections":SECTIONS,"items":items},labels
     records=report["platforms"] if level=="Platforms" else report["linked"] if level=="Original vs paid" else report["rows"]
     if level in ("Citizen models","Caption themes","Promotion candidates"):
@@ -380,12 +384,15 @@ def evidence(report,level,objective):
                        "Combined link clicks","Paid conversations started","Paid landing page views","Paid verified enquiries",
                        "Paid Shopify orders","Paid Shopify sales CAD","Paid impressions","Paid clicks","Paid spend CAD","Organic lifetime views","Combined lifetime views","Combined views","Combined reactions","Combined comments","Combined shares")
         sample["values"]={k:r[k] for k in fields if isinstance(r.get(k),(int,float))}
+        sample["values"].pop("IG reach (scope unknown)",None)
         if level in ("Citizen models","Caption themes","Promotion candidates"):
             sample["basis"]="Selected-period observed spans"
         sample["coverage"]=r.get("Data status")
         if level=="Original vs paid":
             sample["original_period"] = {k:v for k,v in r.items() if k.startswith("Original · ") and isinstance(v,(float,int))}
         if level=="Platforms":
+            sample["organic_engagement"] = [{k:v for k,v in x.items() if "unsplit" not in k}
+                for x in report.get("suite",{}).get("Engagement summary",[]) if x["Platform"]==r["Platform"]]
             sample["observed_subtotals"] = [x for x in report.get("observed_summary",[]) if x["Platform"]==r["Platform"]]
             sample["publication_views"] = [x for x in report.get("suite",{}).get("Publication views",[]) if x["Platform"]==r["Platform"]]
         if "Full caption" in r:
@@ -401,6 +408,7 @@ def evidence(report,level,objective):
     return {"scope":{k:v for k,v in scope.items() if k not in ("content","formats")},"objective":objective,
             "comparison":level,"sections":SECTIONS,"items":samples,
             "limits":"Never count combined or all-surface views as organic or add overlapping sources. Lifetime readings are not period activity. Disclose partial coverage and CSV age. Facebook Page video, post views and search impressions are distinct. "
+            "Never treat combined or unknown reach and interactions as organic. Never sum or subtract reach or add components to totals. "
             "GA4 article engagement uses sessions, social engagement uses compatible views. Shopify uses tagged last visits. "
             "Compare formats, Citizen references and caption themes only across similar ages, scopes and spans. Give sample sizes. "
             "Treat themes as hypotheses. Never recommend boosting on lifetime totals or mixed delivery alone. "

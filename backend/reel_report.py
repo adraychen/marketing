@@ -4,6 +4,7 @@ import re
 from backend.organic_scope import MEDIA, REACH, REPORT_ZONE, utc
 from backend.organic_observations import FB, IG, VIDEO
 from backend.reel_fields import AUDIENCE,FB_EXTRA
+from backend.organic_engagement import annotate, csv_fields
 
 TERMS = {
     "Views":"Displays or plays, including repeats. Instagram Media Insights views are organic. total_views includes ads and Facebook.",
@@ -133,6 +134,7 @@ def build(report, details, batches, corrections, f, delivery=None):
                "API combined views":r.get("Combined views") if fb else None,
                "API organic views":r.get(MEDIA),"API paid views":r.get("Paid views"),
                "API viewers":r.get("Combined unique viewers"),"IG API reach":None if fb else r.get(REACH),
+               **csv_fields(values,times,fb),
                "CSV organic views":values.get("Views from Organic posts") if fb else None,
                "CSV boosted views":values.get("Views from Boosted posts") if fb else None,
                "CSV unsplit views":values.get("Views"),"CSV viewers":values.get("Viewers"),"CSV reach":values.get("Reach"),
@@ -213,6 +215,14 @@ def select_views(report, f):
         source["Selected organic views"] = r.get(MEDIA)
         source["Organic view source"] = r.get("Organic view source")
         source["Organic through UTC"] = r.get("Views through UTC")
+        r = dict(r)
+        annotate(r)
+        for field in ("Organic interactions","Interaction source","Interactions through UTC","Engagement rate",
+                      "Calculated organic rate by views (%)","Calculated organic rate by reach (%)",REACH):
+            source[field] = r.get(field)
+        for field in ("Shares","Saves"):
+            if field in source:
+                source["IG API "+field+" (scope unknown)"] = source.pop(field)
     # JSON encoding makes separate copies of the same publication in each table.
     report["suite"]["Reel performance"] = [lookup[(r["Platform"],r["Platform ID"])]
                                             for r in report["suite"]["Reel performance"]]
@@ -264,11 +274,15 @@ def qualify(report):
                 continue
             for key in list(r):
                 target = key.replace(REACH,"IG reach (scope unknown)")
+                if key in ("Shares","Saves"):
+                    target = "IG API "+key+" (scope unknown)"
 
                 if target!=key:
                     r[target]=r.pop(key)
             if r.get("Metric")==REACH:
                 r["Metric"]="IG reach (scope unknown)"
+            if r.get("Metric") in ("Shares","Saves"):
+                r["Metric"]="IG API "+r["Metric"]+" (scope unknown)"
             if "Performance scope" in r:
                 r["Engagement rate definition"]="Organic interactions / organic API views from matched observations."
                 r["Performance scope"]="Instagram organic views · separate all-surface totals"

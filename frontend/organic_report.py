@@ -12,6 +12,7 @@ from frontend.organic_dashboard import ordered_rows
 
 
 PUBLICATION_VIEWS = True
+ENGAGEMENT_SCOPE = True
 
 def comparisons(report):
     for r in report["platforms"]:
@@ -87,6 +88,12 @@ def show(base,org_id,can_edit):
         try:
             response=account(route,start,end,organic=True) or {}
             ig=instagram_period(response.get("insights",[]),start,end)
+            reach = [x for x in response.get("insights",[]) if x.get("API metric")=="reach"
+                     and x.get("Start")==str(start) and x.get("End")==str(end)]
+            if len(reach)==1 and "suite" in report:
+                report["suite"]["IG account reach"] = [{"Start (Pacific)":str(start),"End (Pacific)":str(end),
+                    "API total reach (unsplit)":reach[0].get("Value"),"Paid reach":reach[0].get("Paid"),
+                    REACH:ig.get("Accounts reached"),"Observed UTC":reach[0].get("Observed UTC")}]
             for r in platforms:
                 if r["Platform"]=="Instagram" and any(ig.get(k) is not None for k in ("Views","Accounts reached","Interactions")):
                     r.update({MEDIA:ig.get("Views"),REACH:ig.get("Accounts reached"),"Organic account interactions":ig.get("Interactions"),
@@ -94,6 +101,9 @@ def show(base,org_id,can_edit):
         except APIError:
             report["errors"].append("Instagram account insights unavailable.")
     st.subheader("Performance summary")
+    if report.get("suite",{}).get("IG account reach"):
+        st.caption("Instagram account reach · Direct period measurements in Pacific time. Audiences can overlap.")
+        views.table(report["suite"]["IG account reach"])
     for row in report.get("suite",{}).get("Publication views",[]):
         metric = "Combined views" if row["Platform"]=="Facebook" else "IG total views (all surfaces)"
         def reading(k):
@@ -110,6 +120,17 @@ def show(base,org_id,can_edit):
             st.caption(row["Organic source"]+" · Last organic reading "+str(row["Last reading UTC"])+
                        " · Coverage is measured publications / cohort. Partial values are subtotals."+
                        (" Refresh CSV manually for newer readings." if "CSV" in row["Organic source"] else ""))
+    engagement = report.get("suite",{}).get("Engagement summary",[])
+    if engagement:
+        st.caption("Organic social interactions · Instagram API net interactions exclude ads. Facebook CSV reactions, comments and shares are unsplit. Clicks are separate. Partial counts are subtotals.")
+        for x in engagement:
+            n = x["Organic interactions"]
+            rate = x["Calculated organic rate by views (%)"]
+            st.caption(x["Platform"]+" · Organic interactions "+("N/A" if n is None else str(n))+
+                       " ("+x["Organic interactions coverage"]+") · Calculated by views "+
+                       ("N/A" if rate is None else f"{rate:.2f}%")+" · Matched "+x["Rate coverage"])
+        views.table(engagement)
+        st.caption("Rates use matched observations only. Content reach has no verified organic split. CSV reach is unsplit. Reach is never added or subtracted. Independent shares and saves have unverified scope.")
     kpis=list(comparisons(report))
     visible=[r for r in kpis if r["Current"] is not None]
     columns=st.columns(3)

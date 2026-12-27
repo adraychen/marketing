@@ -156,6 +156,9 @@ def measure(row, samples, first, end, lifetime=False):
         for k, name in ((views,"Views"),(interactions,"Engagements")):
             a,b = spans.get(k,(None,None))
             days = (b-a).total_seconds()/86400 if a and b else None
+            if k == interactions and b:
+                row[prefix+"Interactions from UTC"] = a.isoformat() if a else None
+                row[prefix+"Interactions through UTC"] = b.isoformat()
             row[prefix+name+" per day"] = row[k]/days if days and days>0 else None
             if k == views and b:
                 row[prefix+"Views from UTC"] = a.isoformat() if a else None
