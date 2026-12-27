@@ -28,7 +28,7 @@ NON_ADDITIVE.update(FB_EXTRA.values())
 NON_ADDITIVE.add("API average (ms)")
 WINDOWS = (1, 6, 24, 48, 72, 168, 336, 720)
 OBJECTIVES = {
-    "Awareness": "Organic views, combined views, unique reach and impressions are separate. Never sum reach.",
+    "Awareness": "Organic, combined and all-surface views overlap. Never sum Viewers.",
     "Engagement": "Interactions / views from matched observations. Facebook combined includes paid.",
     "Traffic": "Link CTR requires impressions. Tagged GA4 sessions are visits, not clicks.",
     "Customer acquisition": "Verified organic enquiries / matched organic views. Messages and qualified leads are separate.",
@@ -263,6 +263,7 @@ def groups(rows, dimension):
             values = [r[key] for r in records if r.get(key) is not None]
             result["Median "+key] = median(values) if values else None
             result[key+" sample"] = len(values)
+        result.update(audience.summary(records,platform))
         yield result
 
 

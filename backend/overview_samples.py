@@ -27,6 +27,9 @@ def extra_samples(source, row):
 
     if source == "instagram":
         if raw.get("source") == "Instagram Graph API" and raw.get("object_type", "media") == "media":
+            for key in ("total_likes","total_comments","total_views"):
+                if raw.get("period")=="lifetime" and states.get(key)=="Reported":
+                    collect(key,"mixed")
             for key in ("saved", "shares", "reach"):
                 if compatible(row, key):
                     collect(key, "organic")

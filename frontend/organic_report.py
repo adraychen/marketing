@@ -2,7 +2,8 @@
 from datetime import date, timedelta
 import streamlit as st
 
-from backend.organic_scope import local_day, instagram_period, MEDIA, REACH
+from backend import primary
+from backend.organic_scope import local_day, instagram_period, MEDIA
 from backend.reporting import FIELDS
 from backend.organic_observations import OBJECTIVES
 from frontend import reporting, views
@@ -17,17 +18,20 @@ SYNC_COVERAGE = True
 FACEBOOK_VIEW_SPLIT = True
 FACEBOOK_SOCIAL_COVERAGE = True
 AUDIENCE_RESPONSE = True
+PRIMARY_CLEANUP = True
 
 def comparisons(report):
     for r in report["platforms"]:
         prior = next((p for p in report["previous"] if p["Platform"]==r["Platform"]),{})
         for k in FIELDS:
+            if r["Platform"] in primary.SOCIAL and not primary.supported(k):
+                continue
             a,b=r.get(k),prior.get(k)
             coverage=r.get(k+" daily coverage")
             previous_coverage=prior.get(k+" daily coverage")
             comparable = k=="Content published" or (coverage and coverage==previous_coverage and len(set(coverage.split("/")))==1)
             change = a-b if a is not None and b is not None and comparable else None
-            yield {"Platform":r["Platform"],"Metric":k,"Current":a,"Previous":b,"Change":change,
+            yield {"Platform":r["Platform"],"Metric":primary.COMMON.get(k,k),"Current":a,"Previous":b,"Change":change,
                    "Relative change":change/b if change is not None and b else None,"Daily coverage":coverage,"Previous coverage":previous_coverage}
 
 
@@ -93,85 +97,37 @@ def show(base,org_id,can_edit):
         try:
             response=account(route,start,end,organic=True) or {}
             ig=instagram_period(response.get("insights",[]),start,end)
-            reach = [x for x in response.get("insights",[]) if x.get("API metric")=="reach"
-                     and x.get("Start")==str(start) and x.get("End")==str(end)]
-            if len(reach)==1 and "suite" in report:
-                report["suite"]["IG account reach"] = [{"Start (Pacific)":str(start),"End (Pacific)":str(end),
-                    "API total reach (unsplit)":reach[0].get("Value"),"Paid reach":reach[0].get("Paid"),
-                    REACH:ig.get("Accounts reached"),"Observed UTC":reach[0].get("Observed UTC")}]
             for r in platforms:
-                if r["Platform"]=="Instagram" and any(ig.get(k) is not None for k in ("Views","Accounts reached","Interactions")):
-                    r.update({MEDIA:ig.get("Views"),REACH:ig.get("Accounts reached"),"Organic account interactions":ig.get("Interactions"),
-                              "Metric notes":"Live organic account segment excluded from stored AI evidence."})
+                if r["Platform"]=="Instagram" and ig.get("Views") is not None:
+                    r[MEDIA]=ig["Views"]
         except APIError:
             report["errors"].append("Instagram account insights unavailable.")
     st.subheader("Performance summary")
-    if report.get("suite",{}).get("IG account reach"):
-        st.caption("Instagram account reach · Direct period measurements in Pacific time. Audiences can overlap.")
-        views.table(report["suite"]["IG account reach"])
-    for row in report.get("suite",{}).get("Publication views",[]):
-        metric = "Combined views" if row["Platform"]=="Facebook" else "IG total views (all surfaces)"
-        def reading(k):
-            value = row.get(k)
-            return ("N/A" if value is None else f"{value:,.0f}") + " · " + row[k+" coverage"]
+    suite=report.get("suite",{})
+    summaries=primary.summary(suite)
+    if summaries:
+        st.caption("Views are separated by distribution source where available. Interactions include reactions or likes and comments from organic and paid activity. Shares and saves are excluded.")
+        st.caption("Coverage shows measured publications / cohort. Rates use matched observations only. Instagram all-surface views may include Facebook distribution.")
+    for row in summaries:
+        fb=row["Platform"]=="Facebook"
         st.caption(row["Platform"]+" · "+row["Basis"]+" · "+str(row["Cohort"])+" publications in cohort")
-        split = row["Platform"]=="Facebook" and "Paid views" in row
-        columns = st.columns(4 if split else 3)
-        a,b,c=columns[0],columns[1],columns[-1]
-        a.metric("Published reels",row["Published reels"] if row["Published reels"] is not None else "N/A",border=True)
-        b.metric("Organic views",reading("Organic views"),border=True)
-        c.metric(metric,reading(metric),border=True)
-        if split:
-            columns[2].metric("Paid views",reading("Paid views"),border=True)
-            if row.get("Paid source"):
-                st.caption(f"{row['Paid source']} · Last paid reading {row['Last paid UTC']}")
-            if row.get("Source differences"):
-                st.caption(f"Meta reported different combined and split totals for {row['Source differences']} publications. No difference was allocated. See View reconciliation in Distribution.")
-        if row.get("Combined or all-surface API UTC"):
-            st.caption(metric+" · Graph API · Last reading "+row["Combined or all-surface API UTC"])
-        if row["Organic source"]:
-            st.caption(row["Organic source"]+" · Last organic reading "+str(row["Last reading UTC"])+
-                       " · Coverage is measured publications / cohort. Partial values are subtotals."+
-                       (" CSV supplies missing lifetime readings only." if "CSV" in row["Organic source"] else ""))
-    suite = report.get("suite",{})
-    if suite.get("Audience response"):
-        st.caption("Audience response · Organic and paid activity. Rates use matched readings and exclude shares and saves.")
-        for entry in suite["Audience response"]:
-            fb = entry["Platform"]=="Facebook"
-            count = "Reactions + comments (excluding shares)" if fb else "IG all-surface likes + comments (excluding shares and saves)"
-            rate = "Combined rate excluding shares (%)" if fb else "IG all-surface rate excluding shares and saves (%)"
-            value = "N/A" if entry[count] is None else f"{entry[count]:,.0f}"
-            pct = "N/A" if entry[rate] is None else f"{entry[rate]:.2f}%"
-            st.caption(f"{count} · {value} ({entry[count+' coverage']}) · {rate} · {pct} ({entry['Rate coverage']})")
-            if fb:
-                exact = [r for r in suite.get("Page Viewers",[]) if r["Exact selection"]]
-                number = f"{exact[0]['Page Viewers (combined)']:,.0f}" if len(exact)==1 else "N/A"
-                st.caption(f"Page Viewers (combined) · {number} · Full Page, Pacific dates, 1, 7 or 28 days only. Publication Viewers coverage {entry['Publication Viewers coverage']}. Viewers are unique within each reading.")
-                if suite.get("Page Viewers"):
-                    with st.expander("Facebook Page Viewers by reporting window"):
-                        views.table(suite["Page Viewers"])
-            else:
-                st.caption("Instagram totals can include Facebook delivery. Instagram-only paid views and combined engagement rate are N/A. Shares and saves have unverified distribution.")
-        views.table(suite["Audience response"])
-    engagement = report.get("suite",{}).get("Engagement summary",[])
-    if engagement:
-        st.caption("Organic social interactions · Instagram API net interactions exclude ads. Facebook reactions, comments and shares include any paid activity. Likes include care and are already counted in reactions. Clicks are separate. Partial counts are subtotals.")
-        for x in engagement:
-            n = x["Organic interactions"]
-            rate = x["Calculated organic rate by views (%)"]
-            st.caption(x["Platform"]+" · Organic interactions "+("N/A" if n is None else str(n))+
-                       " ("+x["Organic interactions coverage"]+") · Calculated by views "+
-                       ("N/A" if rate is None else f"{rate:.2f}%")+" · Matched "+x["Rate coverage"])
-            if x["Platform"]=="Facebook" and "Combined social interactions" in x:
-                for key in ("Combined reactions","Combined comments","Combined shares","Combined social interactions"):
-                    value = x[key]
-                    label = "N/A" if value is None else str(value)
-                    origin = f" · {x[key+' source']} · {x[key+' latest UTC']}" if value is not None else ""
-                    title = "Total Social Interactions (Organic + Paid)" if key=="Combined social interactions" else key
-                    st.caption(f"{title} · {label} ({x[key+' coverage']}){origin}")
-                st.caption("Facebook organic and paid interactions are unavailable separately. Complete social totals exclude clicks and saves.")
-        views.table(engagement)
-        st.caption("Rates use matched observations only. Content reach has no verified organic split. CSV reach is unsplit. Reach is never added or subtracted. Independent shares and saves have unverified scope.")
+        for keys in (["Published content","Published posts","Published reels"],
+                     ["Organic Views","Paid Views","Combined Views"] if fb else ["Organic Views","All-Surface Views"],
+                     ["Reactions" if fb else "Likes","Comments","Interactions","Engagement Rate"]):
+            for col,key in zip(st.columns(len(keys)),keys):
+                value=row.get(key)
+                text="N/A" if value is None else f"{value:.2f}%" if key=="Engagement Rate" else f"{value:,.0f}"
+                col.metric(key,text,border=True,help=primary.HELP.get(key))
+                coverage=row.get("Rate coverage" if key=="Engagement Rate" else key+" coverage")
+                if coverage:
+                    col.caption(coverage)
+        if row.get("Source differences"):
+            st.caption(f"Combined and split totals differ for {row['Source differences']} publications. No difference was allocated.")
+        st.caption(" · ".join(str(row[k]) for k in ("Organic source","Last reading UTC","Paid source","Last paid UTC","Response sources") if row.get(k)) or "No source readings")
+    for point in suite.get("Page Viewers",[]):
+        if point["Exact selection"]:
+            st.metric("Viewers",point["Page Viewers (combined)"],help=primary.HELP["Viewers"],border=True)
+            st.caption(f"Facebook Page · {point['Days']} days ending {point['End date (Pacific)']} Pacific · {point['Collected UTC']}")
     kpis=list(comparisons(report))
     visible=[r for r in kpis if r["Current"] is not None]
     columns=st.columns(3)
@@ -180,7 +136,7 @@ def show(base,org_id,can_edit):
         label=r["Metric"]
         formatted=f'{v:.2%}' if label=="Engagement rate" else f'${v:,.2f}' if label=="Shopify revenue" else f'{v:,.0f}'
         columns[i%3].metric(r["Platform"]+" · "+label,formatted,border=True,help="Previous "+str(reporting.clean(r["Previous"])))
-    if not visible:
+    if not visible and not summaries:
         st.info("No verified activity metrics for these filters.")
     if platform=="Meta":
         totals=combined(platforms)
@@ -189,18 +145,18 @@ def show(base,org_id,can_edit):
                    "Identical captions do not establish identical media. Unique audiences are never added.")
         views.table(totals)
     st.subheader("Platform performance")
-    views.table(platforms)
+    views.table(primary.rows(platforms))
     st.caption("Facebook Page plays require three seconds or nearly the whole clip. Search impressions and Instagram views use separate definitions. N/A indicates missing or incompatible measurements.")
     if report.get("observed_summary"):
         st.caption("Post measurements by basis · coverage counts publications with a value. Observed spans may differ. These subtotals overlap account metrics.")
-        views.table(report["observed_summary"])
+        views.table(primary.rows(report["observed_summary"]))
     if not lifetime:
         with st.expander("Previous-period comparisons"):
             views.table([r for r in kpis if r["Current"] is not None or r["Previous"] is not None])
     if report.get("suite"):
         from frontend import reels
         show_reels=reels.show
-        if not getattr(reels,"FACEBOOK_VIEW_SPLIT",False):
+        if not getattr(reels,"PRIMARY_CLEANUP",False):
             from runpy import run_path
             show_reels=run_path(reels.__file__)["show"]
         show_reels(report,route,can_edit)
@@ -215,10 +171,10 @@ def show(base,org_id,can_edit):
         with st.expander("Citizen references, formats and caption themes"):
             st.caption("Selected-period observed subtotals by platform. References and themes are extracted from captions. A caption match does not prove a shared creative.")
             for group in ("products","formats","themes"):
-                views.table(report[group],widget_key=prefix+":"+group)
+                views.table(primary.rows(report[group]),widget_key=prefix+":"+group)
         with st.expander("Business objectives and measurement rules"):
             views.table(definitions())
-    views.table([{k:v for k,v in r.items() if k!="Full caption"} for r in detail])
+    views.table(primary.rows([{k:v for k,v in r.items() if k!="Full caption"} for r in detail]))
     if rows:
         with st.expander("Full captions and publication details"):
             selected=st.selectbox("Inspect content",range(len(rows)),format_func=lambda i:rows[i]["Content"]+" · "+rows[i]["Content ID"][:8])
@@ -231,8 +187,8 @@ def show(base,org_id,can_edit):
             views.table([{k:r[k] for k in ("Repost","Date")} for r in register(raw,start,end)])
     st.button("Compare post and Reel performance",on_click=st.session_state.update,
               args=({f"nav:{org_id}":"Reports & AI Insights",f"report:{org_id}":"Content performance"},))
-    reporting.boosts(report["linked"])
-    daily=reporting.trends(report["values"],start,end,lifetime,prefix,scope["basis"])
+    reporting.boosts(primary.rows(report["linked"]))
+    daily=reporting.trends({k:v for k,v in report["values"].items() if primary.supported(k)},start,end,lifetime,prefix,scope["basis"])
     st.subheader("Customer enquiries and tracked links")
     from frontend.enquiries import tools
     commerce={}
@@ -248,11 +204,6 @@ def show(base,org_id,can_edit):
     with st.expander("Data availability and synchronization"):
         st.caption("Worker scans check due posts hourly. Full imports run daily. Skipped attempts are separate from processed runs. Stale after 3 hours for scans or 48 hours for daily imports. Legacy Shopify sessions are separate from Website Visits.")
         views.table(report["sources"])
-        batches = report.get("suite",{}).get("CSV batches",[])
-        for name in ("facebook","instagram"):
-            active = next((b for b in batches if b["Platform"]==name and not b["Reversed"]),None)
-            if active:
-                st.caption(f"{name.title()} manual CSV · Latest active import {active['Imported']} · Observed {active['Lifetime as of']} · {active['Rows']} rows · {active.get('Refresh status','Check date')}. Historical reports still apply the selected cutoff.")
         if report.get("availability"):
             st.caption("Latest field checks through the selected end. Earlier successful readings remain available with their original times.")
             views.table(report["availability"])
@@ -297,7 +248,7 @@ def build_sheets(report,daily,kpis=None,detail=None):
     def subset(keys):
         return [{k:r.get(k) for k in keys} for r in platforms]
     summary=combined(platforms)
-    sheets={"Performance summary":kpis+summary,"Platforms":platforms,"Content":detail,"Daily":daily,
+    sheets={"Performance summary":[r for r in kpis if r["Current"] is not None or r["Previous"] is not None]+summary,"Platforms":platforms,"Content":detail,"Daily":daily,
             "Previous period":report["previous"],"Previous content":report["old"],
             "Enquiries and links":report["links"]+subset(["Platform","Verified organic enquiries","Enquiry basis"]),
             "Shopify attribution":subset(["Platform","Shopify orders","Shopify revenue","Shopify method","Shopify attribution"]),
@@ -330,4 +281,26 @@ def build_sheets(report,daily,kpis=None,detail=None):
                             "Verified organic enquiries","Qualified leads","Organic messaging conversations","Shopify orders","Shopify revenue")}
                             for r in report["period"]]})
     sheets.update(report.get("suite",{}))
+    for name in ("Engagement summary","IG account reach"):
+        sheets.pop(name,None)
+    for name in ("Platforms","Content","Previous period","Previous content","Post subtotals","Selected period",
+                 "Lifetime through end","Citizen references","Creative formats","Caption themes","Boost comparison",
+                 "Distribution","Distribution selection","Reel performance","Creative comparisons","Audience response",
+                 "Publication views","Metric definitions"):
+        if name in sheets:
+            sheets[name]=primary.rows(sheets[name])
+    summaries=primary.summary(report.get("suite",{}))
+    for item in summaries:
+        for key in ("Published posts","Published reels","Organic Views","Paid Views","Combined Views",
+                    "All-Surface Views","Reactions","Likes","Comments","Interactions","Engagement Rate"):
+            if key in item:
+                sheets["Performance summary"].append({"Platform":item["Platform"],"Metric":key,"Current":item[key],
+                      "Basis":item["Basis"],"Publication coverage":item.get("Rate coverage" if key=="Engagement Rate" else key+" coverage"),
+                      "Scope":item.get("Scope")})
+    for point in sheets.get("Page Viewers",[]):
+        if point["Exact selection"]:
+            sheets["Performance summary"].append({"Platform":"Facebook","Metric":"Viewers","Current":point["Page Viewers (combined)"],
+                                                 "Basis":"Page · Pacific","Scope":str(point["Days"])+" days"})
+    sheets["Metric definitions"].extend({"Metric":key,"Definition":value} for key,value in primary.HELP.items())
+    sheets["Metric definitions"].append({"Metric":"Engagement Rate","Definition":"Percentage points, weighted by matched views."})
     return sheets

@@ -144,13 +144,13 @@ def test_only_matched_organic_samples_and_verified_tagged_activity():
                     content_id="older", timezone="America/Toronto", property_id="shop", currency="CAD", sessions=5)
     data["channel_ga4"] = [activity, dict(activity, attribution_scope="paid"), dict(activity, is_owner=True)]
     samples = [dict(source="facebook"), dict(source="instagram", samples={
-        "views": (10, 1), "total_interactions": (3, 1)})]
+        "views": (5, 1), "total_interactions": (9, 1), "total_views": (10, 1), "total_likes": (3, 1), "total_comments": (0, 1)})]
     rows, _ = ov.organic(data, samples, {}, {}, [DAY])
     assert rows[0]["posts"] == 1 and rows[0]["visits"] == 5 and rows[0]["views"] is None
-    assert rows[1]["engagement"] == .3 and rows[1]["reach"] is rows[1]["link_clicks"] is None
-    samples[1]["samples"]["views"] = (10, 2)
+    assert rows[1]["engagement"] == .3 and rows[1]["reach"] is None
+    samples[1]["samples"]["total_views"] = (10, 2)
     assert ov.organic(data, samples, {}, {}, [DAY])[0][1]["engagement"] is None
-    del samples[1]["samples"]["views"]
+    del samples[1]["samples"]["total_views"]
     assert ov.organic(data, samples, {}, {}, [DAY])[0][1]["interactions"] == 3
 
 
@@ -260,16 +260,16 @@ def test_overview_keeps_combined_and_split_samples_independent():
     samples = ov.content_repository.social_coverage("org", START, END, cursor=db, samples=True)
     row = ov.organic({}, samples, {}, {}, [START, END])[0][0]
     assert (row["views"], row["organic_views"], row["paid_views"]) == (12, 6, 4)
-    assert row["shares"] == 1 and row["interactions"] is row["engagement"] is None
+    assert "shares" not in row and row["interactions"] is row["engagement"] is None
     assert "Reactions 2 (1 of 2 posts)" in organic_details(row)
     display = next(organic_rows({"organic": [row]}))
-    assert display["Link clicks"] == "0 (1 of 2 posts)" and display["Interactions"] == "N/A"
+    assert "Link clicks 0 (1 of 2 posts)" in organic_details(row) and display["Interactions"] == "N/A"
 
 
 def test_overview_rates_use_only_matched_subset_and_paid_preserves_zero():
     from frontend.overview_data import paid_rows
-    samples = [dict(source="instagram", samples={"views": (10, 1), "total_interactions": (2, 1)}),
-               dict(source="instagram", samples={"views": (90, 2), "total_interactions": (3, 1)})]
+    samples = [dict(source="instagram", samples={"total_views": (10, 1), "total_likes": (2, 1), "total_comments": (0, 1)}),
+               dict(source="instagram", samples={"total_views": (90, 2), "total_likes": (2, 1), "total_comments": (1, 1)})]
     row = ov.organic({}, samples, {}, {}, [DAY])[0][1]
     assert row["views"] == 100 and row["interactions"] == 5
     assert row["engagement"] == .2 and row["coverage"]["engagement"] == 1

@@ -1,8 +1,16 @@
 # Facebook engagement · v26.0
 
+## Primary reporting and maintenance · December 26, 2026
+
+Use [primary.py](backend/primary.py) to project standard tables, downloads and AI evidence. Keep raw snapshots and technical evidence intact. No recurring CSV upload or refresh is required. The optional importer retains timestamps, validation and reversal. Historical fallbacks are labeled. Treat genuine synchronization failures separately.
+
+Use combined Facebook reactions or all-surface Instagram likes plus the corresponding comments for Interactions. Engagement Rate uses matched positive view denominators and is expressed in percentage points. Overview formats the equivalent fraction as a percentage. Preserve zero, disclose sample coverage and withhold incompatible rates. Exclude shares, saves, organic-only response, organic reach and inferred Instagram paid views. Keep individual ad account reach separate from combined totals.
+
+Pending at cleanup time: check the first eligible Facebook checkpoint for reactions and comments in one snapshot. Empty scans do not qualify. Inspect the next daily Shopify legacy sessions run separately from the verified human-session feed. A clean run without a revision does not exercise revision handling.
+
 ## Audience response and Viewers · December 26, 2026
 
-Use [audience_response.py](backend/audience_response.py) for the Organic Marketing page, reports and AI evidence. Facebook combined reactions plus comments exclude shares. Both counters must have identical observation spans. Divide only by combined views from that span with a positive denominator. Aggregate by summing matched counts and views before division. A complete same-time lifetime CSV can supply an otherwise unavailable pair. Separate backfills are not a matched observation. Keep the organic rate independent.
+Use [audience_response.py](backend/audience_response.py) for the Organic Marketing page, reports and AI evidence. Facebook combined reactions plus comments exclude shares. Both counters must have identical observation spans. Divide only by combined views from that span with a positive denominator. Aggregate by summing matched counts and views before division. A complete same-time lifetime CSV can supply an otherwise unavailable pair. Separate backfills are not a matched observation. Preserve older organic rates only as technical evidence.
 
 [Meta Insights](https://developers.facebook.com/docs/graph-api/reference/insights/) provides lifetime publication Viewers and 1, 7 and 28-day Page Viewers without a distribution split. Weekly and 28-day counts are stored as distinct point metrics ending on Pacific reporting dates. Never add viewers. The full Page figure is independent of content filters. The three Page collections tested for shares all omitted that field on known positives. Do not retry that investigation.
 

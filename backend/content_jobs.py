@@ -185,7 +185,7 @@ def post_insights(client, org, page, token, version):
     restricted_fields = set()
     missing_breakdowns = 0
     missing_paid = 0
-    comments = shares = totals = 0
+    comments = reactions = 0
     for post in posts:
         try:
             availability, diagnostics = {}, {}
@@ -194,9 +194,6 @@ def post_insights(client, org, page, token, version):
                                        availability=availability, diagnostics=diagnostics,
                                        video_id=post["data"].get("video_id") or permalink_id,
                                        content_type=kind or post["data"].get("content_type"))
-            comments += "comments" in metrics
-            shares += "shares" in metrics
-            totals += "social_interactions" in metrics
             optional_restrictions = {
                 key for key in ("reactions", "comments")
                 if metrics and availability.get(key) == "Permission unavailable"
@@ -228,6 +225,8 @@ def post_insights(client, org, page, token, version):
                     repo.write_snapshot(cur, org, post["id"], today, version,
                                         {**metrics, "availability": availability, "diagnostics": diagnostics,
                                          "source": "Facebook Graph API", "period": "lifetime", "object_type": "post"})
+                comments += "comments" in metrics
+                reactions += "reactions" in metrics
                 records += 1
             if "Rate limited" in errors or "Authentication failed" in errors:
                 break
@@ -236,9 +235,9 @@ def post_insights(client, org, page, token, version):
             first_error = first_error or message(exc)
     status = "failed" if not records else "partial" if failures or missing_breakdowns or missing_paid else "succeeded"
     messages = [first_error] if first_error else []
-    if records and totals < records:
+    if records and min(comments,reactions) < records:
         status = "partial"
-        messages.append(f"Social coverage across {records} readings · comments {comments}, shares {shares}, complete totals {totals}.")
+        messages.append(f"Social coverage across {records} readings · comments {comments}, reactions {reactions}.")
     if missing_paid:
         messages.append(f"Paid bucket unavailable on {missing_paid} posts with organic readings.")
     if missing_breakdowns:

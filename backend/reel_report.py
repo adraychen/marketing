@@ -63,8 +63,7 @@ def build(report, details, batches, corrections, f, delivery=None):
             continue
         history.append({"Batch":str(b["batch"]),"Platform":b["platform"],"Account":b["account"],
                         "Collection":"Manual", "Refresh status":"Reversed" if b["reversed"] else
-                        "Backup observation" if b["platform"]=="facebook" else
-                        "Review for refresh" if datetime.now(timezone.utc)-b["observed"]>timedelta(days=7) else "Within 7 days",
+                        "Optional historical observation",
                         "Export":b["preset"],"Lifetime as of":b["observed"],"Source timezone":b["zone"],
                         "Imported":b["imported"],"Reversed":b["reversed"],"Rows":len(b["records"]),
                         "Unmatched":sum(not x["item"] for x in b["records"])})
@@ -341,11 +340,12 @@ def qualify(report):
 
 def evidence_table(rows):
     """Source labels and figures are application data, independent of model prose."""
-    columns={"API organic":"API organic views","FB API combined":"API combined views",
-             "IG all surfaces":"IG total views (all surfaces)","CSV organic":"CSV organic views",
-             "CSV boosted":"CSV boosted views","API avg (s)":"API average (s)",
-             "CSV avg (s)":"CSV average (s)","IG skip (%)":"IG native skip rate","FB replays":"Replays"}
-    table=["**Lifetime evidence by source** · View columns overlap. IG all surfaces can include Facebook and ads.",
+    from backend import primary
+    rows=primary.rows(rows)
+    columns={k:k for k in ("Organic Views","Paid Views","Combined Views","All-Surface Views","Viewers",
+             "Reactions","Likes","Comments","Interactions","Engagement Rate","Response source","API average (s)",
+             "IG native skip rate") if any(k in r for r in rows)}
+    table=["**Lifetime evidence by source** · Rates in %. View columns overlap. IG all surfaces can include Facebook and ads.",
            "|Reel|Platform|"+"|".join(columns)+"|","|---|---|"+"---:|"*len(columns)]
     for n,row in enumerate(rows,1):
         vals=[str(row[key]) if row.get(key) is not None else "N/A" for key in columns.values()]

@@ -82,7 +82,7 @@ def export_rows(report, level):
                 row[f"{period}_{field}"] = sample[field]
             row[period+"_verified_period_metrics"] = sample.get("period_verified", [])
             row[period+"_unavailable"] = [k for k,v in sample["values"].items() if v is None]
-        for k in LABELS:
+        for k in labels_for(report,level):
             row[k] = r["current"]["values"][k]
             row[k+"_previous"] = r["previous"]["values"][k]
             row[k+"_change"] = r["absolute"].get(k)
@@ -111,7 +111,7 @@ def performance_table(report, level, prefix):
         row = {heading:r["label"], "Coverage":coverage(sample)}
         if level in ("Campaigns","Ad sets","Ads and creative"):
             row.update({"Account ID":r.get("account_id") or NA,"Status":r["status"] or NA,"Ad type":", ".join(sample["types"]) or NA})
-        row.update({name:shown(sample,k) for k,name in LABELS.items()})
+        row.update({name:shown(sample,k) for k,name in labels_for(report,level).items()})
         rows.append(row)
     key = f"{prefix}:{level}"
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", key=key+":metrics",
@@ -177,6 +177,15 @@ def filters_for(base, prefix, placement, window):
 
 ACCOUNT_REACH_CARDS = True
 PERIOD_PURCHASE_EVIDENCE = True
+PRIMARY_CLEANUP = True
+
+
+def labels_for(report, level="Total"):
+    if report["scope"]["account_id"]!="all" or level=="Accounts":
+        return LABELS
+    return {k:v for k,v in LABELS.items() if k not in ("reach","frequency") or
+            any(r[period]["values"].get(k) is not None for r in report["levels"][level]
+                for period in ("current","previous"))}
 
 
 def cards(report):
@@ -185,7 +194,8 @@ def cards(report):
                  ("clicks","ctr","reach","frequency"),
                  ("website_purchases","website_purchase_value","meta_cpa","meta_roas"),
                  ("orders","sales","shop_cpa","shop_roas")):
-        for col,k in zip(st.columns(4), keys):
+        keys=[k for k in keys if k in labels_for(report)]
+        for col,k in zip(st.columns(len(keys)), keys):
             delta = total["percent"].get(k)
             previous = shown(total["previous"], k)
             col.metric(LABELS[k], shown(total["current"], k), None if delta is None else f"{delta:+.1%}",
@@ -199,9 +209,10 @@ def cards(report):
 def chart(report,prefix):
     scope = report["scope"]
     start,end = date.fromisoformat(scope["start"]),date.fromisoformat(scope["end"])
-    values = {label:{} for label in LABELS.values()}
+    labels=labels_for(report,"Daily")
+    values = {label:{} for label in labels.values()}
     for r in report["levels"]["Daily"]:
-        for key,label in LABELS.items():
+        for key,label in labels.items():
             values[label][r["id"]] = r["current"]["values"][key]
             if scope["previous_start"]:
                 before = date.fromisoformat(r["id"])-(end-start)-timedelta(days=1)
@@ -209,7 +220,7 @@ def chart(report,prefix):
     placements = {}
     if scope["platform"]=="All Meta placements":
         for row in report["daily"]:
-            for key,label in LABELS.items():
+            for key,label in labels.items():
                 if key not in ("sales","orders","visits","enquiries"):
                     placements.setdefault(label,{}).setdefault(row["platform"],{})[row["day"]]=row[key]
     reporting.trends(values,start,end,not scope["previous_start"],prefix,scope["reporting_basis"],placements)
@@ -371,7 +382,7 @@ def show(base, mode, placement=None):
               "Ad delivery":report.get("delivery", []), **levels, "Daily placements":report["daily"],
               **{k+" settings":v for k,v in report["metadata"].items()},
               "Previous period":[{"Metric":v,"Current":totals[k],"Previous":totals[k+"_previous"],
-                                  "Change":totals[k+"_change"],"Relative change":totals[k+"_change_pct"]} for k,v in LABELS.items()],
+                                  "Change":totals[k+"_change"],"Relative change":totals[k+"_change_pct"]} for k,v in labels_for(report).items()],
               "Enquiries and links":links+[{"Day":r["item"],"Verified paid enquiries":r["enquiries"]} for r in levels["Daily"]],
               "Shopify attribution":[{k:r[k] for k in ("item","orders","sales","orders_previous","sales_previous","current_partial","attribution")} for r in levels["Platforms"]],
               "Boost comparison":linked,"Reconciliation":report["issues"]+report["flagged"],

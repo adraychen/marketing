@@ -114,12 +114,15 @@ def apply(report, periods, lifetime):
     if "Facebook" in platforms:
         suite["Page Viewers"] = periods
     by_id = {(r["Platform"],r["Platform ID"]):r for r in rows}
+    if not lifetime:
+        by_id = {(r["Platform"],r["Platform ID"]):r for r in report.get("lifetime_rows",[])}
     for table in ("Distribution","Reel performance"):
         for d in suite.get(table,[]):
             row = by_id.get((d["Platform"],d["Platform ID"]))
             if row is None:
                 continue
             fb = d["Platform"]=="Facebook"
-            keys = (*fields(fb),VIEWERS if fb else CROSS,"Response source","Response denominator",fields(fb)[3]+" UTC")
+            keys = (*fields(fb),VIEWERS if fb else CROSS,"Response source","Response denominator",
+                    *(name+" UTC" for name in fields(fb)[:4]))
             for k in keys:
-                d[("Selected period · " if not lifetime else "")+k] = row.get(k)
+                d[k] = row.get(k)

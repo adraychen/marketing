@@ -692,7 +692,7 @@ def organic_analysis(org: str, filters: reporting.Organic, level: str, objective
             rows = item.get("observed_subtotals", [])
             for row in rows:
                 if row["Basis"] == "Previous observed":
-                    for metric in ("Combined views", "Organic media views"):
+                    for metric in ("Combined Views", "Organic Views","All-Surface Views"):
                         if row.get(metric) is not None:
                             header.append(f"{item['platform']} · Previous sample · {metric} · "
                                           f"{row[metric]} ({row[metric+' coverage']} posts). "
@@ -709,7 +709,8 @@ def organic_analysis(org: str, filters: reporting.Organic, level: str, objective
             " Recommend the next product, opening, format, duration and CTA experiment where supported."
             " Watched percentage is not completion or retention. Never infer seconds from interval indices."
             " Audience response rates exclude shares and saves. Instagram all-surface metrics may overlap Facebook. Never present them as Instagram-only or compare them directly to Facebook. Never sum viewers."
-            " Facebook reactions, comments, shares and social totals are combined only. Never infer organic or paid engagement, or a Facebook organic rate. Likes include care and are part of reactions. Never add clicks."
+            " Interactions are combined reactions or likes plus comments. Engagement Rate is percentage points from matched interactions divided by compatible total views. Never use organic-only engagement."
+            " Compare boosted and unboosted work separately. Unknown promotion status is not unboosted. Explain scope differences, incomplete coverage and missing values. Never replace missing measurements with zero."
             " Always call unsplit Facebook views combined (paid and organic). Never present these as organic-only,"
             " even in headlines. Do not combine them with Instagram views. Observation spans are not full days."
         )

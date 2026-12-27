@@ -5,7 +5,7 @@ from backend.organic_scope import REPORT_ZONE
 
 MISSING = "Unavailable"
 PAID_COLUMNS = ("Platform", "Spend (CAD)", "Impressions", "Clicks", "CTR", "CPC (CAD)", "Attributed conv.", "CPA (CAD)")
-ORGANIC_COLUMNS = ("Platform", "Posts", "Reach", "Views", "Interactions", "Engagement", "Link clicks", "GA4 visits")
+ORGANIC_COLUMNS = ("Platform", "Posts", "Organic Views", "Views", "Interactions", "Engagement Rate", "Comments", "GA4 visits")
 SYNC_COLUMNS = ("Source", "Last success · Toronto", "History", "Selected dates", "Sync", "Status", "Notes")
 KPI = {
     "sales": ("Store Sales", "Shopify current shop totals by order creation date, including taxes, shipping, discounts and refund adjustments."),
@@ -57,19 +57,23 @@ def organic_rows(report):
         label = row["platform"]
         if label == "Facebook" and "coverage" in row:
             label += " · Combined"
-        fields = ("posts", "reach", "views", "interactions", "engagement", "link_clicks", "visits")
+        elif label=="Instagram":
+            label += " · All surfaces"
+        fields = ("posts", "organic_views", "views", "interactions", "engagement", "comments", "visits")
         yield dict(zip(ORGANIC_COLUMNS, [label] + [metric_text(row, k) for k in fields]))
 
 
 def organic_details(row):
     facebook = row["platform"] == "Facebook"
-    fields = ("organic_views", "paid_views", "reactions", "comments", "shares", "post_clicks") if facebook else (
-        "likes", "comments", "shares", "saves")
+    fields = ("paid_views", "reactions", "link_clicks", "post_clicks") if facebook else (
+        "likes",)
     parts = [f"{k.replace('_', ' ').capitalize()} {metric_text(row, k)}" for k in fields]
-    if row.get("per_post_range") and row["posts"] > 1:
+    if facebook and row.get("reach") is not None:
+        parts.append("Viewers "+metric_text(row,"reach"))
+    if facebook and row.get("per_post_range") and row["posts"] > 1:
         low, high = row["per_post_range"]
         count = row["coverage"]["reach"]
-        label = "Unique viewers" if facebook else "Reach"
+        label = "Viewers"
         parts.append(f"{label} per post {low:,}–{high:,} ({count} of {row['posts']} posts)")
     return row["platform"] + " · " + " · ".join(parts)
 

@@ -142,30 +142,33 @@ def organic(data, samples, ranges, latest, days):
     for source in ("facebook", "instagram"):
         label = source.title()
         posts = [r.get("samples", {}) for r in samples if r["source"] == source]
-        view = "post_media_view" if source == "facebook" else "views"
+        fb = source == "facebook"
+        view = "post_media_view" if fb else "total_views"
+        a,b = ("reactions","comments") if fb else ("total_likes","total_comments")
         views = [p[view][0] for p in posts if view in p]
-        paired = [p for p in posts if view in p and "total_interactions" in p and
-                  p[view][1] == p["total_interactions"][1]]
+        responses = [p for p in posts if a in p and b in p and p[a][1] and p[a][1]==p[b][1]]
+        paired = [p for p in responses if view in p and p[view][0]>0 and p[view][1]==p[a][1]]
         tagged = outcomes(data, label)["Tagged sessions"]
         first, last = ranges.get(source, (None, None))
         known = bool(first and first <= days[0] and last >= days[-1])
         count = len(posts) if posts or known else None
-        fields = {"views": view, "interactions": "total_interactions", "link_clicks": "link_clicks",
-                  "organic_views": FB_VIEW, "paid_views": "post_media_view_paid",
-                  "reactions": "reactions", "likes": "likes", "comments": "comments",
-                  "shares": "shares", "saves": "saved", "post_clicks": "post_clicks"}
-        totals, coverage = {}, {}
+        fields = {"views":view, "organic_views":FB_VIEW if fb else "views", "comments":b,
+                  "reactions" if fb else "likes":a}
+        if fb:
+            fields.update(paid_views="post_media_view_paid", link_clicks="link_clicks", post_clicks="post_clicks")
+        totals = {"interactions":sum(p[a][0]+p[b][0] for p in responses) if responses else None}
+        coverage = {"interactions":len(responses)}
         for name, key in fields.items():
             values = [p[key][0] for p in posts if key in p]
             totals[name] = sum(values) if values else None
             coverage[name] = len(values)
         unique = "post_total_media_view_unique" if source == "facebook" else "reach"
-        viewers = [p[unique][0] for p in posts if unique in p]
+        viewers = [p[unique][0] for p in posts if fb and unique in p]
         coverage["reach"] = len(viewers)
         coverage["engagement"] = len(paired)
         rows.append(dict(platform=label, posts=count, reach=viewers[0] if len(posts) == len(viewers) == 1 else None,
                          per_post_range=[min(viewers), max(viewers)] if viewers else None,
-                         engagement=ratio(sum(p["total_interactions"][0] for p in paired),
+                         engagement=ratio(sum(p[a][0]+p[b][0] for p in paired),
                                           sum(p[view][0] for p in paired)),
                          visits=tagged, coverage=coverage, **totals))
         note = f"{len(views)}/{len(posts)} posts with verified views." if posts else "No stored posts in range."

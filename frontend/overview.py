@@ -207,8 +207,8 @@ def show(base, mode):
                     st.caption(organic_details(row))
             st.caption("Posts published in range · Latest reported lifetime values through the end date. "
                        "Combined includes any paid delivery. View splits overlap the total. "
-                       "Reach is never summed across posts. N/A means unavailable or inapplicable.")
-            st.caption("Engagement uses interactions ÷ views from matched observations only. "
+                       "Instagram all-surface views may include Facebook delivery. N/A means unavailable or inapplicable.")
+            st.caption("Interactions are reactions or likes plus comments. Engagement Rate uses matched interactions ÷ total views. "
                        "GA4 visits use tagged sessions in range, including older posts.")
     with st.expander("Data Synchronization Status", expanded=False):
         compact_table(SYNC_COLUMNS, list(sync_rows(report)))

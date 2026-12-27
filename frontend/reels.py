@@ -3,6 +3,8 @@ import streamlit as st
 
 from backend.suite import CREATIVES, ZONES
 from frontend import views
+from backend import primary
+PRIMARY_CLEANUP=True
 from frontend.client import call, APIError
 
 
@@ -12,7 +14,7 @@ def manage(route, sheets):
             return call(route+"/suite/"+action,"POST",payload=payload,timeout=45)
         except APIError as exc:
             st.warning(str(exc))
-    with st.expander("Business Suite · import or reverse lifetime observations"):
+    with st.expander("Optional historical Business Suite CSV · import or reverse lifetime observations"):
         st.caption("Optional. Choose the original export time and publication timezone. A creation-date filter does not date the lifetime counters. Unmatched rows stay in the batch only.")
         st.caption("Batch totals include unmatched rows. Never add overlapping exports. The two initial December observations use download timestamps as proxies for export time.")
         views.table(sheets["CSV batches"],widget_key="suite:batches")
@@ -66,14 +68,17 @@ def show(report, route, can_edit):
     if "suite-result" in st.session_state:
         st.success(st.session_state.pop("suite-result"))
     st.subheader("Reel performance")
-    st.caption("Lifetime readings at the social cutoff. Spend, tagged sessions, enquiries and orders use the selected dates. Publication filters select the cohort. Changed counters appear in Selected period. Instagram API views exclude ad interactions. CSV views remain independent.")
+    st.caption("Lifetime readings at the social cutoff. Spend, tagged sessions, enquiries and orders use the selected dates. Publication filters select the cohort. Changed counters appear in Selected period.")
     rows=sheets["Reel performance"]
     if rows:
         for platform in dict.fromkeys(r["Platform"] for r in rows):
             cohort=[r for r in rows if r["Platform"]==platform]
-            fields=["API organic views"]
+            fields=["Organic Views"]
+            cohort=primary.rows(cohort)
             if platform=="Facebook":
-                fields.extend(["API paid views","API combined views","CSV organic views"])
+                fields.extend(["Paid Views","Combined Views"])
+            else:
+                fields.append("All-Surface Views")
             cols=st.columns(len(fields)+1)
             cols[0].metric(platform+" Reels in cohort",len(cohort),border=True)
             for col,key in zip(cols[1:],fields):
@@ -82,7 +87,7 @@ def show(report, route, can_edit):
                 coverage=f"{len(counts)} of {len(cohort)} {platform} Reels"
                 col.metric(key,value,border=True,help=coverage)
                 col.caption(coverage)
-        views.table(rows,widget_key="suite:reels")
+        views.table(primary.rows(rows),widget_key="suite:reels")
         with st.expander("Individual Reel and audience retention"):
             chosen=st.selectbox("Reel",rows,format_func=lambda r:r["Platform"]+" · "+r["Content"]+" · "+r["Platform ID"])
             def same(r):
@@ -98,7 +103,7 @@ def show(report, route, can_edit):
                 if fields:
                     st.caption("Cumulative views at observed times. This chart measures distribution, not retention.")
                     st.line_chart(frame[fields])
-            views.table([{"Measurement":k,"Value":str(v) if v is not None else "N/A"} for k,v in chosen.items()],widget_key="suite:detail")
+            views.table([{"Measurement":k,"Value":str(v) if v is not None else "N/A"} for k,v in primary.row(chosen).items()],widget_key="suite:detail")
             for name,data in (("Cumulative observations",report["timeline"]),("Age windows",report["checkpoints"]),
                               ("Paid delivery",report["linked"]),("Audience and watch time",sheets["Business Suite lifetime"]),
                               ("Retention",sheets["Retention intervals"])):
@@ -109,18 +114,21 @@ def show(report, route, can_edit):
     else:
         st.caption("No matching Reels.")
     with st.expander("Distribution, products and creative formats"):
-        scope=st.radio("Distribution columns",["All","Organic","Paid","Combined"],horizontal=True)
-        keep={"Organic":["Selected organic views","Organic view source","Organic through UTC","API organic views","CSV organic views","CSV organic as of"],
-              "Paid":["Selected paid views","Paid view source","Paid views through UTC","API paid views","CSV boosted views","Period spend CAD"],
-              "Combined":["API combined views","CSV unsplit views","CSV views as of"]}
+        options=["All","Organic","Combined"]
+        if any(r["Platform"]=="Facebook" for r in sheets["Distribution"]):
+            options.append("Paid")
+        scope=st.radio("Distribution columns",options,horizontal=True)
+        keep={"Organic":["Selected organic views","Organic view source","Organic through UTC","API organic views"],
+              "Paid":["Selected paid views","Paid view source","Paid views through UTC","API paid views","Period spend CAD"],
+              "Combined":["API combined views","IG total views (all surfaces)","All surfaces UTC"]}
         data=sheets["Distribution"]
         if scope!="All":
             data=[{k:r.get(k) for k in ["Platform","Platform ID","Content","Collection","Creative","Promotion evidence",*keep[scope]]} for r in data]
         report["scope"]["Distribution columns"]=scope
         sheets["Distribution selection"]=data
-        views.table(data,widget_key="suite:distribution")
+        views.table(primary.rows(data),widget_key="suite:distribution")
         st.caption("Lifetime medians by platform. Check age and sample size before choosing a creative.")
-        views.table(sheets["Creative comparisons"],widget_key="suite:groups")
+        views.table(primary.rows(sheets["Creative comparisons"]),widget_key="suite:groups")
         if can_edit and sheets["Distribution"]:
             source=st.selectbox("Correct classification",sheets["Distribution"],format_func=lambda r:r["Platform"]+" · "+r["Content"])
             item=next(r for r in report["rows"] if r["Platform ID"]==source["Platform ID"] and r["Platform"]==source["Platform"])

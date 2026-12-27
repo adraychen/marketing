@@ -330,7 +330,7 @@ def organic(org,f):
         try:
             batches,labels=suite.load(org)
         except (Error, ValueError):
-            result["errors"].append("Business Suite imports unavailable")
+            pass  # Optional historical observations do not determine API health.
         try:
             delivery=suite.promotions(org,f.end)
         except (Error,ValueError,TypeError):
@@ -355,6 +355,7 @@ FIELDS = ("Content published","IG reach (scope unknown)",MEDIA,VIDEO,REACH,IMPRE
 
 
 def evidence(report,level,objective):
+    from backend import primary
     from backend.meta_analysis import OBJECTIVES, SECTIONS
     if objective not in OBJECTIVES or level not in COMPARISONS:
         raise ValueError("Choose an objective and comparison.")
@@ -371,11 +372,8 @@ def evidence(report,level,objective):
             labels[alias]=r["Content"]
             items.append({"alias":alias,"platform":r["Platform"],"format":r["Creative"],
                           "collection":r["Collection"],"themes":r["CTA / themes"],
-                          "values":{k:v for k,v in r.items() if isinstance(v,(int,float))
-                                    and k not in ("CSV unsplit views","IG all surfaces incl ads","Selected organic views","Selected paid views")
-                                    and "unsplit" not in k
-                                    and "reach" not in k.lower() and "scope unknown" not in k}})
-        # All-surface counts overlap other platforms. Render them locally in a typed table.
+                          "promotion":r.get("Promotion evidence"),"source":r.get("Response source"),
+                          "values":primary.numbers(r)})
         if not items:
             raise ValueError("No measured Reels for this selection.")
         return {"scope":{"basis":"Lifetime at observation. Spend and business outcomes use selected dates."},
@@ -399,22 +397,23 @@ def evidence(report,level,objective):
         from backend.audience_response import fields as response_fields, CROSS, VIEWERS
         fields += (*response_fields(r["Platform"]=="Facebook"),CROSS,VIEWERS)
         fields += tuple(k for k in r if k.startswith("Selected combined "))
-        sample["values"]={k:r[k] for k in fields if isinstance(r.get(k),(int,float))}
-        sample["values"].pop("IG reach (scope unknown)",None)
+        sample["values"]=primary.numbers({"Platform":r["Platform"],**{k:r[k] for k in fields if k in r}})
+        if r.get("Platform ID"):
+            promo = next((x for x in report.get("suite",{}).get("Distribution",[])
+                          if x["Platform"]==r["Platform"] and x["Platform ID"]==r["Platform ID"]),{})
+            sample["promotion"]=promo.get("Promotion evidence","Unknown")
+            sample["response_source"]=r.get("Response source")
         if level in ("Citizen models","Caption themes","Promotion candidates"):
             sample["basis"]="Selected-period observed spans"
         sample["coverage"]=r.get("Data status")
         if level=="Original vs paid":
-            sample["original_period"] = {k:v for k,v in r.items() if k.startswith("Original · ") and isinstance(v,(float,int))}
+            sample["original_period"] = {k:v for k,v in primary.row(r).items() if k.startswith("Original · ") and isinstance(v,(float,int))}
         if level=="Platforms":
-            sample["audience_response"] = [x for x in report.get("suite",{}).get("Audience response",[]) if x["Platform"]==r["Platform"]]
-            sample["organic_engagement"] = [{k:v for k,v in x.items() if "unsplit" not in k and not k.startswith("Combined ")}
-                for x in report.get("suite",{}).get("Engagement summary",[]) if x["Platform"]==r["Platform"]]
+            suite=report.get("suite",{})
+            sample["audience_response"] = [x for x in primary.summary(suite) if x["Platform"]==r["Platform"]]
+            sample["observed_subtotals"] = primary.rows([x for x in report.get("observed_summary",[]) if x["Platform"]==r["Platform"]])
             if r["Platform"]=="Facebook":
-                sample["combined_social"] = [{k:v for k,v in x.items() if k.startswith("Combined ")}
-                    for x in report.get("suite",{}).get("Engagement summary",[]) if x["Platform"]=="Facebook"]
-            sample["observed_subtotals"] = [x for x in report.get("observed_summary",[]) if x["Platform"]==r["Platform"]]
-            sample["publication_views"] = [x for x in report.get("suite",{}).get("Publication views",[]) if x["Platform"]==r["Platform"]]
+                sample["Page Viewers"]=[x for x in suite.get("Page Viewers",[]) if x["Exact selection"]]
         if "Full caption" in r:
             if r["Platform"]=="Facebook":
                 sample["paid_view_span"]=[r.get("Paid views from UTC"),r.get("Paid views through UTC")]
@@ -423,10 +422,10 @@ def evidence(report,level,objective):
             sample["view_span"] = [r.get("Views from UTC"),r.get("Views through UTC")]
             sample["combined_span"] = [r.get("Combined Views from UTC"),r.get("Combined Views through UTC")]
         if level=="Platforms":
-            sample["previous"] = next(({k:p[k] for k in fields if isinstance(p.get(k),(int,float))}
+            sample["previous"] = next((primary.numbers({"Platform":p["Platform"],**{k:p[k] for k in fields if k in p}})
                                        for p in report["previous"] if p["Platform"]==r["Platform"]),{})
         samples.append(sample)
-    if not any(set(r["values"])-{"Age at observation (days)"} or r.get("observed_subtotals") for r in samples):
+    if not any(set(r["values"])-{"Age at observation (days)"} or r.get("observed_subtotals") or r.get("audience_response") for r in samples):
         raise ValueError("No measured values in this selection.")
     return {"scope":{k:v for k,v in scope.items() if k not in ("content","formats")},"objective":objective,
             "comparison":level,"sections":SECTIONS,"items":samples,
@@ -435,7 +434,7 @@ def evidence(report,level,objective):
             "GA4 article engagement uses sessions, social engagement uses compatible views. Shopify uses tagged last visits. "
             "Compare formats, Citizen references and caption themes only across similar ages, scopes and spans. Give sample sizes. "
             "Treat themes as hypotheses. Never recommend boosting on lifetime totals or mixed delivery alone. "
-            "Require comparable organic rates, coverage and outcome signals. Never infer enquiries or leads from messages. Missing data and costs are unknown."}, labels
+            "Require comparable matched rates, coverage and outcome signals. Never infer enquiries or leads from messages. Missing data and costs are unknown."}, labels
 
 
 def export_link(url):
