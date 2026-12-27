@@ -202,7 +202,9 @@ def build(start, end, lifetime, ranges, latest, data, accounts, samples):
     statuses = [
         status("Shopify", "shopify_orders", ranges, latest, available=values["orders"] is not None,
                complete=order_complete, synced=shop.get("collected_at"), zone=shop.get("timezone"),
-               note="" if order_complete else "Retained orders shown. Empty days outside import coverage are unknown."),
+               note="" if order_complete else (
+                   (f"Confirmed import {shop['start_day']} through {shop['end_day']}. " if shop.get("start_day") and shop.get("end_day") else "")
+                   + "Retained orders shown. Empty days outside import coverage are unknown.")),
         status("Shopify human sessions", "shopify_human_sessions", ranges, latest,
                available=bool(observed), complete=complete["visits"], zone=shop.get("timezone"), note=note),
     ]

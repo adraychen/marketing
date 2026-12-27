@@ -53,7 +53,10 @@ def app():
     # A Streamlit hot update can retain imported Python modules from a previous
     # release. Fail closed until this entry point, renderer and API agree.
     from frontend import organic_dashboard
-    from importlib import import_module
+    from importlib import import_module, reload
+    calendar_module = import_module("backend.metrics")
+    if not hasattr(calendar_module, "completed_window"):
+        reload(calendar_module)
     # Streamlit can evict a submodule while the package retains its previous attribute.
     marketing_overview = import_module("frontend.marketing_overview")
     overview_data = import_module("frontend.overview_data")
@@ -120,7 +123,11 @@ def app():
         if mode == "live" and not overview_ready:
             st.info("Overview is updating. Please try again shortly. The detailed pages are still available.")
             return
-        marketing_overview.show_marketing_overview(base, mode)
+        if not hasattr(overview, "completed_window"):
+            from runpy import run_path
+            run_path(str(Path(__file__).with_name("overview.py")))["show"](base,mode)
+        else:
+            overview.show(base,mode)
         return
     if nav == "Organic Marketing":
         if mode=="live" and not health.get("full_reporting"):
@@ -160,7 +167,7 @@ def app():
             # A hot deployment can retain a previous module in an active session.
             renderer = import_module("frontend.meta_performance")
             show_meta_ads = renderer.show
-            if not getattr(renderer, "PERIOD_PURCHASE_EVIDENCE", False):
+            if not getattr(renderer, "PERIOD_PURCHASE_EVIDENCE", False) or not hasattr(renderer,"completed_window"):
                 from runpy import run_path
                 show_meta_ads = run_path(str(Path(__file__).with_name("meta_performance.py")))["show"]
             placement = None if platform == "Meta Ads" else platform.split()[0].lower()
