@@ -708,6 +708,7 @@ def organic_analysis(org: str, filters: reporting.Organic, level: str, objective
             " Distinguish hypotheses from observations. No winners from small samples or unequal spend."
             " Recommend the next product, opening, format, duration and CTA experiment where supported."
             " Watched percentage is not completion or retention. Never infer seconds from interval indices."
+            " Audience response rates exclude shares and saves. Instagram all-surface metrics may overlap Facebook. Never present them as Instagram-only or compare them directly to Facebook. Never sum viewers."
             " Facebook reactions, comments, shares and social totals are combined only. Never infer organic or paid engagement, or a Facebook organic rate. Likes include care and are part of reactions. Never add clicks."
             " Always call unsplit Facebook views combined (paid and organic). Never present these as organic-only,"
             " even in headlines. Do not combine them with Instagram views. Observation spans are not full days."
@@ -717,9 +718,8 @@ def organic_analysis(org: str, filters: reporting.Organic, level: str, objective
             header.append(evidence_table(report["suite"]["Reel performance"]))
             instructions += (
                 " The dashboard renders the complete numeric table. Write interpretation in prose only."
-                " Do not generate another table or footnotes. All Instagram view and like counts supplied to you"
-                " are organic. Do not discuss all-surface counts. Facebook API views are combined, CSV organic"
-                " views are separate earlier evidence. Never infer paid delivery from a combined field."
+                " Do not generate another table or footnotes. Respect labeled Instagram scope. Facebook combined views and CSV organic"
+                " views are separate evidence. Never infer paid delivery from a combined field."
                 " Cite the native Instagram skip percentages where supplied. Lower skip suggests a possible"
                 " opening improvement to test. Do not treat it as a completion rate."
             )

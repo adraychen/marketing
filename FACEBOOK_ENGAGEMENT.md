@@ -1,5 +1,15 @@
 # Facebook engagement · v26.0
 
+## Audience response and Viewers · December 26, 2026
+
+Use [audience_response.py](backend/audience_response.py) for the Organic Marketing page, reports and AI evidence. Facebook combined reactions plus comments exclude shares. Both counters must have identical observation spans. Divide only by combined views from that span with a positive denominator. Aggregate by summing matched counts and views before division. A complete same-time lifetime CSV can supply an otherwise unavailable pair. Separate backfills are not a matched observation. Keep the organic rate independent.
+
+[Meta Insights](https://developers.facebook.com/docs/graph-api/reference/insights/) provides lifetime publication Viewers and 1, 7 and 28-day Page Viewers without a distribution split. Weekly and 28-day counts are stored as distinct point metrics ending on Pacific reporting dates. Never add viewers. The full Page figure is independent of content filters. The three Page collections tested for shares all omitted that field on known positives. Do not retry that investigation.
+
+[Instagram Media Insights](https://developers.facebook.com/documentation/instagram-platform/reference/instagram-media/insights) total likes, comments and views include promotions and can include Facebook delivery. Compare matched all-surface counts separately. The new object fields confirmed 3 likes and 1 comment on promoted media 18153897481566287. Shares and saves lack a verified paid-inclusive definition. Optional facebook_views on reels and carousels can report Facebook plays but missing values are not zero. Never infer paid views from residuals.
+
+The 03:01 UTC December 27 scheduled scan had no eligible Facebook publications. Check the next eligible scan or daily run for matched snapshots. Check the first 20 UTC daily run after the legacy Shopify correction for revision handling. Do not trigger a full import for these checks.
+
 The scheduled content worker uses the Page publication ID and lifetime Post Insights. Run `python -m backend.facebook_views --social` inside the configured worker for a catch-up of missing reaction categories. Existing observations remain in place. This mode does not read views.
 
 ## Page authorization update · December 26, 2026

@@ -16,6 +16,7 @@ ENGAGEMENT_SCOPE = True
 SYNC_COVERAGE = True
 FACEBOOK_VIEW_SPLIT = True
 FACEBOOK_SOCIAL_COVERAGE = True
+AUDIENCE_RESPONSE = True
 
 def comparisons(report):
     for r in report["platforms"]:
@@ -132,6 +133,26 @@ def show(base,org_id,can_edit):
             st.caption(row["Organic source"]+" · Last organic reading "+str(row["Last reading UTC"])+
                        " · Coverage is measured publications / cohort. Partial values are subtotals."+
                        (" CSV supplies missing lifetime readings only." if "CSV" in row["Organic source"] else ""))
+    suite = report.get("suite",{})
+    if suite.get("Audience response"):
+        st.caption("Audience response · Organic and paid activity. Rates use matched readings and exclude shares and saves.")
+        for entry in suite["Audience response"]:
+            fb = entry["Platform"]=="Facebook"
+            count = "Reactions + comments (excluding shares)" if fb else "IG all-surface likes + comments (excluding shares and saves)"
+            rate = "Combined rate excluding shares (%)" if fb else "IG all-surface rate excluding shares and saves (%)"
+            value = "N/A" if entry[count] is None else f"{entry[count]:,.0f}"
+            pct = "N/A" if entry[rate] is None else f"{entry[rate]:.2f}%"
+            st.caption(f"{count} · {value} ({entry[count+' coverage']}) · {rate} · {pct} ({entry['Rate coverage']})")
+            if fb:
+                exact = [r for r in suite.get("Page Viewers",[]) if r["Exact selection"]]
+                number = f"{exact[0]['Page Viewers (combined)']:,.0f}" if len(exact)==1 else "N/A"
+                st.caption(f"Page Viewers (combined) · {number} · Full Page, Pacific dates, 1, 7 or 28 days only. Publication Viewers coverage {entry['Publication Viewers coverage']}. Viewers are unique within each reading.")
+                if suite.get("Page Viewers"):
+                    with st.expander("Facebook Page Viewers by reporting window"):
+                        views.table(suite["Page Viewers"])
+            else:
+                st.caption("Instagram totals can include Facebook delivery. Instagram-only paid views and combined engagement rate are N/A. Shares and saves have unverified distribution.")
+        views.table(suite["Audience response"])
     engagement = report.get("suite",{}).get("Engagement summary",[])
     if engagement:
         st.caption("Organic social interactions · Instagram API net interactions exclude ads. Facebook reactions, comments and shares include any paid activity. Likes include care and are already counted in reactions. Clicks are separate. Partial counts are subtotals.")

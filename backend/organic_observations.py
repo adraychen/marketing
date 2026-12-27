@@ -1,4 +1,5 @@
 """Measure net counter movement only over observed spans, never backcast."""
+from backend import audience_response as audience
 from backend.reel_fields import IG_TIME, SUPPLEMENT, FB_EXTRA, AUDIENCE
 from collections import defaultdict
 from datetime import datetime, time, timedelta, timezone
@@ -22,7 +23,7 @@ FB.update(AUDIENCE)
 NON_ADDITIVE = {REACH, "Combined unique viewers", "Combined average watch time (ms)"}
 IG.update(IG_TIME)
 IG.update(SUPPLEMENT)
-NON_ADDITIVE.update(SUPPLEMENT.values())
+NON_ADDITIVE.update(v for k,v in SUPPLEMENT.items() if k not in ("total_likes","total_comments","total_views","facebook_views"))
 NON_ADDITIVE.update(FB_EXTRA.values())
 NON_ADDITIVE.add("API average (ms)")
 WINDOWS = (1, 6, 24, 48, 72, 168, 336, 720)
@@ -137,6 +138,7 @@ def measure(row, samples, first, end, lifetime=False):
                       "From UTC": begin.isoformat() if begin else None, "Through UTC": last.isoformat(),
                       "Age in days": (last-published).total_seconds()/86400 if published else None,
                       "Observations": len(points)})
+    audience.calculate(row,spans)
     if spans:
         row["Data status"] = "Observed lifetime" if lifetime else "Partial · observed span"
         if not lifetime:

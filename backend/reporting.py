@@ -317,7 +317,9 @@ def organic(org,f):
         except (Error,ValueError,MetaAdsError):
             errors.append(label+" unavailable")
             return fallback
-    page=optional("Facebook Page",lambda:organic_page(facebook_analytics.analytics(org,first,f.end)),{"page":[]})
+    from backend import audience_response
+    source_page=optional("Facebook Page",lambda:facebook_analytics.analytics(org,first,f.end),{"page":[]})
+    page=organic_page(source_page)
     current=optional("Commerce",lambda:commerce.summary(org,f.start,f.end,organic_daily=True),{})
     prior={} if f.lifetime else optional("Previous commerce",lambda:commerce.summary(org,before,until,organic_daily=True),{})
     linked=optional("Paid comparison",lambda:meta_performance.report(org,meta_performance.Filters(start=f.start,end=f.end))["linked"],[])
@@ -340,6 +342,7 @@ def organic(org,f):
         qualify(result)
         from backend import organic_engagement
         organic_engagement.apply(result,f.snapshots)
+        audience_response.apply(result,audience_response.page_periods(source_page,f.start,f.end),f.snapshots)
         result["version"]=sha256(json.dumps(result,default=str,sort_keys=True).encode()).hexdigest()
     return result
 
@@ -370,7 +373,7 @@ def evidence(report,level,objective):
                           "collection":r["Collection"],"themes":r["CTA / themes"],
                           "values":{k:v for k,v in r.items() if isinstance(v,(int,float))
                                     and k not in ("CSV unsplit views","IG all surfaces incl ads","Selected organic views","Selected paid views")
-                                    and not k.startswith("IG total ") and "unsplit" not in k
+                                    and "unsplit" not in k
                                     and "reach" not in k.lower() and "scope unknown" not in k}})
         # All-surface counts overlap other platforms. Render them locally in a typed table.
         if not items:
@@ -393,6 +396,8 @@ def evidence(report,level,objective):
         fields=FIELDS+("Age at observation (days)","Views per day","Engagements per day","Combined Views per day","Paid views",
                        "Combined link clicks","Paid conversations started","Paid landing page views","Paid verified enquiries",
                        "Paid Shopify orders","Paid Shopify sales CAD","Paid impressions","Paid clicks","Paid spend CAD","Organic lifetime views","Combined lifetime views","Combined views","Combined reactions","Combined comments","Combined shares")
+        from backend.audience_response import fields as response_fields, CROSS, VIEWERS
+        fields += (*response_fields(r["Platform"]=="Facebook"),CROSS,VIEWERS)
         fields += tuple(k for k in r if k.startswith("Selected combined "))
         sample["values"]={k:r[k] for k in fields if isinstance(r.get(k),(int,float))}
         sample["values"].pop("IG reach (scope unknown)",None)
@@ -402,6 +407,7 @@ def evidence(report,level,objective):
         if level=="Original vs paid":
             sample["original_period"] = {k:v for k,v in r.items() if k.startswith("Original · ") and isinstance(v,(float,int))}
         if level=="Platforms":
+            sample["audience_response"] = [x for x in report.get("suite",{}).get("Audience response",[]) if x["Platform"]==r["Platform"]]
             sample["organic_engagement"] = [{k:v for k,v in x.items() if "unsplit" not in k and not k.startswith("Combined ")}
                 for x in report.get("suite",{}).get("Engagement summary",[]) if x["Platform"]==r["Platform"]]
             if r["Platform"]=="Facebook":

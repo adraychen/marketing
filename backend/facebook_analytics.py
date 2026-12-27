@@ -48,28 +48,32 @@ CONTENT_MANUAL = {
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
 
-def collect_page_metrics(client, page, token, version, start, end, observed_day, *, skip=()):
+def collect_page_metrics(client, page, token, version, start, end, observed_day, *, skip=(), rolling_only=False):
     endpoint = f"https://graph.facebook.com/{version}/{page}"
     states = {}
     read = facebook_reader(client, token, states)
     rows = {}
     field = "followers_count"
-    followers = read(endpoint, {"fields": field}, field).get(field)
+    followers = None if rolling_only else read(endpoint, {"fields": field}, field).get(field)
     if type(followers) is int and followers >= 0:
         rows[field, observed_day, "point"] = (field, observed_day, "point", followers, None, None, "Reported")
         states[field] = "Reported"
 
-    for metric in PAGE_METRICS:
+    periods = {} if rolling_only else dict.fromkeys(PAGE_METRICS,"day")
+    periods.update(page_viewers_week="week",page_viewers_days_28="days_28")
+    for metric,period in periods.items():
+        field_name = metric if period=="day" else "page_total_media_view_unique"
+        basis = "day" if period=="day" else "point"
         if metric in skip:
             continue
         first = start
         while first <= end:
             last = min(end, first + timedelta(days=26))
-            params = {"metric": metric, "period": "day", "since": str(first - timedelta(days=1)),
+            params = {"metric": field_name, "period": period, "since": str(first - timedelta(days=1)),
                       "until": str(last + timedelta(days=2))}
             response = read(f"{endpoint}/insights", params, metric)
             for series in response.get("data", []):
-                if series.get("name") != metric or series.get("period") != "day":
+                if series.get("name") != field_name or series.get("period") != period:
                     continue
                 for point in series.get("values", []):
                     value = point.get("value")
@@ -89,7 +93,7 @@ def collect_page_metrics(client, page, token, version, start, end, observed_day,
                     if first <= day <= last:
                         offset = local_boundary.strftime("%z")
                         offset = f"{offset[:3]}:{offset[3:]}"
-                        rows[metric, day, "day"] = (metric, day, "day", value, boundary, offset, "Reported")
+                        rows[metric, day, basis] = (metric, day, basis, value, boundary, offset, "Reported")
                         states[metric] = "Reported"
             if states[metric] not in {"Reported", "No data returned"}:
                 break
