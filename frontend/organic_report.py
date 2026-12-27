@@ -121,6 +121,8 @@ def show(base,org_id,can_edit):
                 coverage=row.get("Rate coverage" if key=="Engagement Rate" else key+" coverage")
                 if coverage:
                     col.caption(coverage)
+        if "CSV" in (row.get("Response sources") or ""):
+            st.caption("Interactions and rates include optional historical CSV observations. Current component counts may cover different dates and publications.")
         if row.get("Source differences"):
             st.caption(f"Combined and split totals differ for {row['Source differences']} publications. No difference was allocated.")
         st.caption(" · ".join(str(row[k]) for k in ("Organic source","Last reading UTC","Paid source","Last paid UTC","Response sources") if row.get(k)) or "No source readings")

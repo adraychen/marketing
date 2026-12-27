@@ -6,6 +6,8 @@ Use [primary.py](backend/primary.py) to project standard tables, downloads and A
 
 Use combined Facebook reactions or all-surface Instagram likes plus the corresponding comments for Interactions. Engagement Rate uses matched positive view denominators and is expressed in percentage points. Overview formats the equivalent fraction as a percentage. Preserve zero, disclose sample coverage and withhold incompatible rates. Exclude shares, saves, organic-only response, organic reach and inferred Instagram paid views. Keep individual ad account reach separate from combined totals.
 
+Release 008062a passed 32 targeted tests. The production lifetime CSV ZIP contained 32 publications and 10 reels. Instagram had 8/8 matched publications. Facebook had 12/24 historical pairs and 10/24 matched rates. Do not infer full coverage from independent counters. The Overview renderer must refresh both imported column definitions and table code in long-running sessions.
+
 Pending at cleanup time: check the first eligible Facebook checkpoint for reactions and comments in one snapshot. Empty scans do not qualify. Inspect the next daily Shopify legacy sessions run separately from the verified human-session feed. A clean run without a revision does not exercise revision handling.
 
 ## Audience response and Viewers · December 26, 2026

@@ -123,7 +123,10 @@ def app():
         if mode == "live" and not overview_ready:
             st.info("Overview is updating. Please try again shortly. The detailed pages are still available.")
             return
-        if not hasattr(overview, "completed_window"):
+        # Long-lived Streamlit sessions may retain either side of the import.
+        if "Engagement Rate" not in getattr(overview_data, "ORGANIC_COLUMNS", ()):
+            reload(overview_data)
+        if "Engagement Rate" not in getattr(overview, "ORGANIC_COLUMNS", ()) or not hasattr(overview, "completed_window"):
             from runpy import run_path
             run_path(str(Path(__file__).with_name("overview.py")))["show"](base,mode)
         else:
