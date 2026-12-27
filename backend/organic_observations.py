@@ -10,7 +10,7 @@ from backend.overview_samples import extra_samples
 
 IG = {"views": MEDIA, "likes": "Likes / Reactions", "comments": "Comments",
       "total_interactions": "Total engagements", "saved": "Saves", "shares": "Shares", "reach": REACH}
-FB = {FB_VIEW: MEDIA, "post_media_view": "Combined views", "post_media_view_paid": "Paid views",
+FB = {"likes_including_care":"Combined likes including care", "social_interactions":"Combined social interactions", FB_VIEW: MEDIA, "post_media_view": "Combined views", "post_media_view_paid": "Paid views",
       "post_total_media_view_unique": "Combined unique viewers", "reactions": "Combined reactions",
       "comments": "Combined comments", "shares": "Combined shares", "post_clicks": "Combined post clicks",
       "link_clicks": "Combined link clicks", "total_interactions": "Combined interactions"}
@@ -50,7 +50,7 @@ def observations(source, history, end):
                 and not row.get("test") and not raw.get("test") and row.get("period","lifetime")=="lifetime"
                 and raw.get("source")=="Facebook Graph API"
                 and raw.get("period")=="lifetime" and raw.get("object_type")=="post"):
-            for field in (*VIDEO,*AUDIENCE):
+            for field in (*VIDEO,*AUDIENCE,"likes_including_care","social_interactions"):
                 if measurement(raw.get(field)) and raw.get("availability",{}).get(field)=="Reported":
                     values[field] = raw[field]
         if (source=="instagram" and row.get("api_version")=="v26.0" and raw.get("source")=="Instagram Graph API"
@@ -125,6 +125,9 @@ def measure(row, samples, first, end, lifetime=False):
                 if any(b[1] < a[1] for a, b in zip(points, points[1:])):
                     status += " (intermediate decline, endpoints only)"
         row[k] = value
+        if k in ("Combined reactions","Combined comments","Combined shares","Combined social interactions",
+                 "Combined likes including care","Combined post clicks","Combined link clicks"):
+            row[k+" UTC"] = last.isoformat()
         if k == "Paid views":
             row["Paid views from UTC"] = begin.isoformat() if begin else None
             row["Paid views through UTC"] = last.isoformat()

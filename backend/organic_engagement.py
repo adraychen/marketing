@@ -6,6 +6,39 @@ RATE = "Calculated organic rate by views (%)"
 SOCIAL = "CSV reactions + comments + shares (unsplit)"
 
 
+SOCIAL_FIELDS = {"Reactions":"Combined reactions","Comments":"Combined comments","Shares":"Combined shares",
+                 "Social interactions":"Combined social interactions","Likes including care":"Combined likes including care",
+                 "Post clicks":"Combined post clicks","Link clicks":"Combined link clicks"}
+
+
+def supplementary(row):
+    from backend.organic_scope import utc
+    out = {"Organic reactions":None,"Organic comments":None,"Organic shares":None,"Paid social interactions":None}
+    for name,api in SOCIAL_FIELDS.items():
+        csv = SOCIAL if name=="Social interactions" else "CSV "+{"Post clicks":"Total clicks","Link clicks":"Link Clicks"}.get(name,name)+" (unsplit)"
+        key = "Selected combined "+name.lower()
+        candidates = [(utc(row.get(k+" UTC")),source,row.get(k)) for k,source in
+                      ((api,"Graph API"),(csv,"Business Suite CSV")) if row.get(k) is not None and utc(row.get(k+" UTC"))]
+        stamp,source,value = max(candidates,key=lambda t:t[0],default=(None,None,None))
+        out[key] = value
+        out[key+" source"] = source
+        out[key+" UTC"] = stamp.isoformat() if stamp else None
+    return out
+
+
+def social_summary(rows):
+    out = {}
+    for name in SOCIAL_FIELDS:
+        key = "Selected combined "+name.lower()
+        available = [r for r in rows if r.get(key) is not None]
+        label = "Combined "+name.lower()
+        out[label] = sum(r[key] for r in available) if available else None
+        out[label+" coverage"] = f"{len(available)}/{len(rows)}"
+        out[label+" source"] = ", ".join(sorted({r[key+" source"] for r in available})) or None
+        out[label+" latest UTC"] = max((r[key+" UTC"] for r in available),default=None)
+    return out
+
+
 def csv_fields(values, times, fb):
     fields = ["Comments", "Shares"] + (["Reactions", "Total clicks", "Link Clicks",
                                         "Reactions, Comments and Shares"] if fb else ["Likes", "Saves"])
@@ -44,6 +77,8 @@ def summarize(rows, platform, basis):
         out[label+" coverage"] = f"{len(values)}/{n}"
         if key == "Organic interactions":
             out["Average interactions per publication"] = round(sum(values)/n,4) if n and len(values)==n else None
+    if platform=="Facebook":
+        out.update(social_summary(selected))
     matched = [r for r in selected if r.get(RATE) is not None]
     views = sum(r[MEDIA] for r in matched)
     events = sum(r["Organic interactions"] for r in matched)
@@ -64,6 +99,15 @@ def apply(report, lifetime):
         if lifetime:
             d = by_id.get((r["Platform"],r["Platform ID"]),{})
             r.update({k:v for k,v in d.items() if k.startswith("CSV ") and ("unsplit)" in k or k.startswith("CSV reach"))})
+        if r["Platform"]=="Facebook":
+            extra = supplementary(r)
+            r.update(extra)
+            d = by_id.get(("Facebook",r["Platform ID"]))
+            if d is not None:
+                d.update(extra)
+    for reel in suite.get("Reel performance",[]):
+        if reel["Platform"]=="Facebook":
+            reel.update(by_id.get(("Facebook",reel["Platform ID"]),{}))
     suite["Engagement summary"] = [
         summarize(report["rows"], p["Platform"], report["scope"]["social_detail"])
         for p in report["platforms"] if p["Platform"] in ("Facebook","Instagram")]

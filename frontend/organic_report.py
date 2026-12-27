@@ -133,13 +133,20 @@ def show(base,org_id,can_edit):
                        (" CSV supplies missing lifetime readings only." if "CSV" in row["Organic source"] else ""))
     engagement = report.get("suite",{}).get("Engagement summary",[])
     if engagement:
-        st.caption("Organic social interactions · Instagram API net interactions exclude ads. Facebook CSV reactions, comments and shares are unsplit. Clicks are separate. Partial counts are subtotals.")
+        st.caption("Organic social interactions · Instagram API net interactions exclude ads. Facebook reactions, comments and shares include any paid activity. Likes include care and are already counted in reactions. Clicks are separate. Partial counts are subtotals.")
         for x in engagement:
             n = x["Organic interactions"]
             rate = x["Calculated organic rate by views (%)"]
             st.caption(x["Platform"]+" · Organic interactions "+("N/A" if n is None else str(n))+
                        " ("+x["Organic interactions coverage"]+") · Calculated by views "+
                        ("N/A" if rate is None else f"{rate:.2f}%")+" · Matched "+x["Rate coverage"])
+            if x["Platform"]=="Facebook" and "Combined social interactions" in x:
+                for key in ("Combined reactions","Combined comments","Combined shares","Combined social interactions"):
+                    value = x[key]
+                    label = "N/A" if value is None else str(value)
+                    origin = f" · {x[key+' source']} · {x[key+' latest UTC']}" if value is not None else ""
+                    st.caption(f"{key} · {label} ({x[key+' coverage']}){origin}")
+                st.caption("Facebook organic and paid interactions are unavailable separately. Complete social totals exclude clicks and saves.")
         views.table(engagement)
         st.caption("Rates use matched observations only. Content reach has no verified organic split. CSV reach is unsplit. Reach is never added or subtracted. Independent shares and saves have unverified scope.")
     kpis=list(comparisons(report))

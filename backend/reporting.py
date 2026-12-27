@@ -393,6 +393,7 @@ def evidence(report,level,objective):
         fields=FIELDS+("Age at observation (days)","Views per day","Engagements per day","Combined Views per day","Paid views",
                        "Combined link clicks","Paid conversations started","Paid landing page views","Paid verified enquiries",
                        "Paid Shopify orders","Paid Shopify sales CAD","Paid impressions","Paid clicks","Paid spend CAD","Organic lifetime views","Combined lifetime views","Combined views","Combined reactions","Combined comments","Combined shares")
+        fields += tuple(k for k in r if k.startswith("Selected combined "))
         sample["values"]={k:r[k] for k in fields if isinstance(r.get(k),(int,float))}
         sample["values"].pop("IG reach (scope unknown)",None)
         if level in ("Citizen models","Caption themes","Promotion candidates"):
@@ -401,8 +402,11 @@ def evidence(report,level,objective):
         if level=="Original vs paid":
             sample["original_period"] = {k:v for k,v in r.items() if k.startswith("Original · ") and isinstance(v,(float,int))}
         if level=="Platforms":
-            sample["organic_engagement"] = [{k:v for k,v in x.items() if "unsplit" not in k}
+            sample["organic_engagement"] = [{k:v for k,v in x.items() if "unsplit" not in k and not k.startswith("Combined ")}
                 for x in report.get("suite",{}).get("Engagement summary",[]) if x["Platform"]==r["Platform"]]
+            if r["Platform"]=="Facebook":
+                sample["combined_social"] = [{k:v for k,v in x.items() if k.startswith("Combined ")}
+                    for x in report.get("suite",{}).get("Engagement summary",[]) if x["Platform"]=="Facebook"]
             sample["observed_subtotals"] = [x for x in report.get("observed_summary",[]) if x["Platform"]==r["Platform"]]
             sample["publication_views"] = [x for x in report.get("suite",{}).get("Publication views",[]) if x["Platform"]==r["Platform"]]
         if "Full caption" in r:

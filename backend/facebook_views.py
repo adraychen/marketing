@@ -17,7 +17,7 @@ from backend.repositories import database
 from backend.suite import view_alias
 
 
-def catch_up():
+def catch_up(social=False):
     org = str(UUID(environment("CONTENT_ORGANIZATION_ID")))
     page = environment("CONTENT_META_PAGE_ID")
     token = environment("CONTENT_META_PAGE_ACCESS_TOKEN")
@@ -37,14 +37,21 @@ def catch_up():
             and jsonb_typeof(metrics->'post_media_view_paid')='number'
             and jsonb_typeof(metrics->'post_media_view')='number'""",(org,version))
         done = {(r["item_id"],r.get("view_post_id")) for r in lock.fetchall()}
-        pending = [p for p in posts if (p["id"],view_alias(p.get("external_id"))) not in done]
+        if social:
+            lock.execute("""select distinct item_id from marketing_content_metric_snapshots
+                where organization_id=%s and api_version=%s and metrics->>'source'='Facebook Graph API'
+                and metrics ? 'social_post_id' and metrics ? 'reaction_categories'""",(org,version))
+            seen = {r["item_id"] for r in lock.fetchall()}
+            pending = [p for p in posts if p["id"] not in seen]
+        else:
+            pending = [p for p in posts if (p["id"],view_alias(p.get("external_id"))) not in done]
         if not pending:
-            print("No missing Facebook view splits.")
+            print("No pending Facebook readings.")
             return
         saved = complete = 0
         for post in pending:
             states, diagnostics = {}, {}
-            values = facebook_metrics(client,post["external_id"],token,version,views_only=True,
+            values = facebook_metrics(client,post["external_id"],token,version,views_only=not social,social_only=social,
                                       availability=states,diagnostics=diagnostics)
             if values:
                 payload = dict(values,availability=states,diagnostics=diagnostics,
@@ -52,14 +59,19 @@ def catch_up():
                 with database() as cur:
                     repo.write_snapshot(cur,org,post["id"],datetime.now(REPORT_ZONE).date(),version,payload)
                 saved += 1
-                complete += all(k in values for k in (FB_VIEW,"post_media_view_paid","post_media_view"))
+                complete += 'reaction_categories' in values if social else all(k in values for k in (FB_VIEW,"post_media_view_paid","post_media_view"))
             if {"Authentication failed","Rate limited"}.intersection(states.values()):
                 break
         status = "succeeded" if complete == len(pending) else "partial" if saved else "failed"
         note = f"Facebook view catch-up. Complete readings {complete}/{len(pending)}."
-        repo.sync_status(org,"facebook_view_backfill",status,saved,note)
+        if social:
+            note = f"Complete Facebook reaction categories {complete}/{len(pending)}. Other fields have independent coverage."
+        repo.sync_status(org,"facebook_reactions" if social else "facebook_view_backfill",status,saved,note)
         print(status,note)
 
 
 if __name__ == "__main__":
-    catch_up()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--social",action="store_true")
+    catch_up(parser.parse_args().social)

@@ -708,6 +708,7 @@ def organic_analysis(org: str, filters: reporting.Organic, level: str, objective
             " Distinguish hypotheses from observations. No winners from small samples or unequal spend."
             " Recommend the next product, opening, format, duration and CTA experiment where supported."
             " Watched percentage is not completion or retention. Never infer seconds from interval indices."
+            " Facebook reactions, comments, shares and social totals are combined only. Never infer organic or paid engagement, or a Facebook organic rate. Likes include care and are part of reactions. Never add clicks."
             " Always call unsplit Facebook views combined (paid and organic). Never present these as organic-only,"
             " even in headlines. Do not combine them with Instagram views. Observation spans are not full days."
         )

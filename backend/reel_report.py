@@ -33,9 +33,9 @@ def registry(details, row, available):
         field = key
         if fb and key in ("comments","shares","reactions"):
             edge = "/{post-id}"
-            field = key if key=="shares" else key+".limit(0).summary(true)"
+            field = key if key=="shares" else key+(".filter(stream)" if key=="comments" else "")+".limit(0).summary(true)"
             if state=="Reported via reactions by type":
-                edge, field = "/{post-id}/insights","post_reactions_by_type_total"
+                edge, field = "/{post-id}/insights","post_reactions_*_total"
         split = key in ("post_media_view_organic","post_media_view_paid")
         if split or key in AUDIENCE:
             field = "post_media_view"

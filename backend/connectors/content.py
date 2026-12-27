@@ -548,26 +548,80 @@ def organic_media_views(entry):
     return media_view_segments(entry).get("non_ad")
 
 
+REACTION_METRICS = tuple(f"post_reactions_{k}_total" for k in ("like","love","wow","haha","sorry","anger"))
+
+
+def social_count(value):
+    if isinstance(value,str) and value.isascii() and value.isdecimal() and len(value)<=18:
+        value = int(value)
+    return value if type(value) is int and value >= 0 else None
+
+
+def facebook_social(read, endpoint, states):
+    results = {}
+    for field in ("reactions","comments","shares"):
+        expr = {"reactions":"reactions.limit(0).summary(true)",
+                "comments":"comments.filter(stream).limit(0).summary(true)", "shares":"shares"}[field]
+        data = read(endpoint, {"fields":expr}, field).get(field)
+        if isinstance(data,dict):
+            summary = data.get("summary")
+            count = social_count(data.get("count") if field=="shares" else
+                                 summary.get("total_count") if isinstance(summary,dict) else None)
+            if count is not None:
+                results[field] = count
+                states[field] = "Reported"
+    # A complete category set distinguishes an empty dictionary from a verified zero.
+    key = "reaction_categories"
+    body = read(endpoint+"/insights", {"metric":",".join(REACTION_METRICS),"period":"lifetime"},key)
+    counts = {}
+    for entry in body.get("data",[]):
+        if not isinstance(entry,dict) or entry.get("period")!="lifetime":
+            continue
+        name = entry.get("name")
+        if name in REACTION_METRICS:
+            counts[name] = social_count(insight_value(entry)) if name not in counts else None
+    if len(counts)==len(REACTION_METRICS) and None not in counts.values():
+        results[key] = counts
+        states[key] = "Reported"
+        results["likes_including_care"] = counts[REACTION_METRICS[0]]
+        states["likes_including_care"] = "Reported"
+        if "reactions" not in results:
+            results["reactions"] = sum(counts.values())
+            states["reactions"] = "Reported via reactions by type"
+    elif body:
+        states[key] = "Incomplete categories"
+    if "reactions" not in results:
+        metric = "post_reactions_by_type_total"
+        for entry in read(endpoint+"/insights", {"metric":metric,"period":"lifetime"},metric).get("data",[]):
+            if not isinstance(entry,dict) or entry.get("name")!=metric or entry.get("period")!="lifetime":
+                continue
+            values = insight_value(entry)
+            if isinstance(values,dict) and values and all(social_count(v) is not None for v in values.values()):
+                results["reactions"] = sum(social_count(v) for v in values.values())
+                states[metric] = "Reported"
+                states["reactions"] = "Reported via reactions by type"
+    if all(k in results for k in ("reactions","comments","shares")):
+        results["social_interactions"] = sum(results[k] for k in ("reactions","comments","shares"))
+        states["social_interactions"] = "Reported"
+    if results:
+        results["social_post_id"] = endpoint.rsplit("/",1)[1]
+    return results
+
+
 def facebook_metrics(client, post, token, version, *, availability=None, video_id=None, content_type=None,
-                     diagnostics=None, views_only=False):
+                     diagnostics=None, views_only=False, social_only=False):
     endpoint = f"https://graph.facebook.com/{version}/{post}"
     states = availability if availability is not None else {}
     results = {}
     read = facebook_reader(client, token, states, diagnostics)
 
-    for field in (() if views_only else ("reactions", "comments", "shares")):
-        expression = field if field == "shares" else f"{field}.limit(0).summary(true)"
-        data = read(endpoint, {"fields": expression}, field).get(field)
-        if isinstance(data, dict):
-            summary = data.get("summary")
-            count = data.get("count") if field == "shares" else (
-                summary.get("total_count") if isinstance(summary, dict) else None)
-            if type(count) is int and count >= 0:
-                results[field] = count
-                states[field] = "Reported"
     from backend.suite import view_alias
     parent = view_alias(post)
     views = f"https://graph.facebook.com/{version}/{parent}" if parent else endpoint
+    if not views_only:
+        results.update(facebook_social(read, views, states))
+    if social_only:
+        return results
     requests = [(f"{views if metric=='post_media_view' else endpoint}/insights", metric)
                 for metric in (("post_media_view",) if views_only else META_METRICS)]
     if video_id and not views_only:
@@ -595,16 +649,6 @@ def facebook_metrics(client, post, token, version, *, availability=None, video_i
                 break
             elif value is not None:
                 states[metric] = "Invalid metric value"
-    if not views_only and "reactions" not in results and states.get("reactions") != "Authentication failed":
-        metric = "post_reactions_by_type_total"
-        for entry in read(f"{endpoint}/insights", {"metric": metric, "period": "lifetime"}, metric).get("data", []):
-            if not isinstance(entry, dict) or entry.get("name", metric) != metric or entry.get("period") not in (None, "lifetime"):
-                continue
-            counts = insight_value(entry)
-            if isinstance(counts, dict) and counts and all(type(value) is int and value >= 0 for value in counts.values()):
-                results["reactions"] = sum(counts.values())
-                states[metric] = "Reported"
-                states["reactions"] = "Reported via reactions by type"
     # Keep the unbroken total even if the optional breakdown fails. Unique
     # viewers and post clicks do not support this breakdown.
     split = "post_media_view_organic"
