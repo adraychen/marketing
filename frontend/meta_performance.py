@@ -171,6 +171,8 @@ def filters_for(base, prefix, placement, window):
         st.session_state["paid-saved:"+base] = (date.fromisoformat(scope["start"]), date.fromisoformat(scope["end"]))
     previous = f"Previous {scope['previous_start']} – {scope['previous_end']}" if scope["previous_start"] else "Lifetime · no previous period"
     st.caption(f"{scope['start']} – {scope['end']}  ·  {previous}  ·  America/Toronto  ·  CAD")
+    if scope.get("delivery_through") and scope["delivery_through"]<scope["end"]:
+        st.warning(f"Meta delivery synchronized through {scope['delivery_through']} Toronto. Later requested dates are pending. Starred rates cover reported delivery only.")
     st.caption("Delivery dates include older ads. Creation dates, when reported, appear under Settings and identifiers.")
     return filters, report
 
@@ -178,6 +180,7 @@ def filters_for(base, prefix, placement, window):
 ACCOUNT_REACH_CARDS = True
 PERIOD_PURCHASE_EVIDENCE = True
 PRIMARY_CLEANUP = True
+DELIVERY_CUTOFF = True
 
 
 def labels_for(report, level="Total"):
@@ -191,10 +194,13 @@ def labels_for(report, level="Total"):
 def cards(report):
     total = report["levels"]["Total"][0]
     for keys in (("spend","impressions","inline_link_clicks","link_cpc"),
-                 ("clicks","ctr","reach","frequency"),
+                 ("clicks","ctr","link_ctr","cpc","cpm"),
+                 ("reach","frequency"),
                  ("website_purchases","website_purchase_value","meta_cpa","meta_roas"),
                  ("orders","sales","shop_cpa","shop_roas")):
         keys=[k for k in keys if k in labels_for(report)]
+        if not keys:
+            continue
         for col,k in zip(st.columns(len(keys)), keys):
             delta = total["percent"].get(k)
             previous = shown(total["previous"], k)

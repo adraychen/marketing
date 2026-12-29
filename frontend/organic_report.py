@@ -19,6 +19,7 @@ FACEBOOK_VIEW_SPLIT = True
 FACEBOOK_SOCIAL_COVERAGE = True
 AUDIENCE_RESPONSE = True
 PRIMARY_CLEANUP = True
+MATCHED_PERIOD = True
 
 def comparisons(report):
     for r in report["platforms"]:
@@ -92,6 +93,11 @@ def show(base,org_id,can_edit):
     slot=reporting.control(prefix)
     rows=report["rows"]
     platforms=report["platforms"]
+    for network in primary.SOCIAL:
+        stamps=[str(r["Observed at (UTC)"]) for r in rows if r["Platform"]==network and r.get("Observed at (UTC)")]
+        if stamps:
+            scope[network+" latest observation UTC"]=max(stamps)
+            st.caption(f"{network} · Latest observation {max(stamps)} · Coverage varies by publication.")
     if platform in ("Instagram","Meta","All Organic") and not (kinds or ids or recent) and (end-start).days<30:
         from frontend.instagram_report import account
         try:
@@ -121,6 +127,12 @@ def show(base,org_id,can_edit):
                 coverage=row.get("Rate coverage" if key=="Engagement Rate" else key+" coverage")
                 if coverage:
                     col.caption(coverage)
+        if fb and not snapshots:
+            st.caption("Interactions require paired observations. Rates also require positive views over a matched span. Older posts need a common baseline. Matched spans can be shorter than the requested period.")
+            for reason in ("No compatible reaction and comment span","No compatible view span","Zero matched views"):
+                n=sum(r.get("Response coverage note")==reason for r in rows)
+                if n:
+                    st.caption(f"{reason} · {n} publications")
         if "CSV" in (row.get("Response sources") or ""):
             st.caption("Interactions and rates include optional historical CSV observations. Current component counts may cover different dates and publications.")
         if row.get("Source differences"):

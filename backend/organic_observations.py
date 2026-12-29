@@ -139,6 +139,8 @@ def measure(row, samples, first, end, lifetime=False):
                       "Age in days": (last-published).total_seconds()/86400 if published else None,
                       "Observations": len(points)})
     audience.calculate(row,spans)
+    if not lifetime:
+        audience.matched_period(row,by_key,published,lower)
     if spans:
         row["Data status"] = "Observed lifetime" if lifetime else "Partial · observed span"
         if not lifetime:

@@ -54,6 +54,9 @@ def app():
     # release. Fail closed until this entry point, renderer and API agree.
     from frontend import organic_dashboard
     from importlib import import_module, reload
+    exports = import_module("frontend.reporting")
+    if not getattr(exports,"DELIVERY_FORMATS",False):
+        reload(exports)
     calendar_module = import_module("backend.metrics")
     if not hasattr(calendar_module, "completed_window"):
         reload(calendar_module)
@@ -138,7 +141,7 @@ def app():
             return
         from frontend import organic_report
         show = organic_report.show
-        if not getattr(organic_report,"PRIMARY_CLEANUP",False):
+        if not getattr(organic_report,"MATCHED_PERIOD",False):
             from runpy import run_path
             show = run_path(str(Path(__file__).with_name("organic_report.py")))["show"]
         show(base, org_id=org_id, can_edit=mode == "live" and org.get("role") == "admin")
@@ -170,7 +173,7 @@ def app():
             # A hot deployment can retain a previous module in an active session.
             renderer = import_module("frontend.meta_performance")
             show_meta_ads = renderer.show
-            if not getattr(renderer, "PRIMARY_CLEANUP", False) or not hasattr(renderer,"completed_window"):
+            if not getattr(renderer, "DELIVERY_CUTOFF", False) or not hasattr(renderer,"completed_window"):
                 from runpy import run_path
                 show_meta_ads = run_path(str(Path(__file__).with_name("meta_performance.py")))["show"]
             placement = None if platform == "Meta Ads" else platform.split()[0].lower()

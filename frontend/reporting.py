@@ -11,6 +11,9 @@ import streamlit as st
 import xlsxwriter
 
 
+DELIVERY_FORMATS = True
+
+
 def clean(value):
     if value is None or isinstance(value, str) and value in ("", "—"):
         return "N/A"
@@ -29,6 +32,8 @@ def package(sheets, zipped=False):
         writer = xlsxwriter.Workbook(buf, {"in_memory": True, "strings_to_formulas": False, "strings_to_urls": False})
         title = writer.add_format({"bold": True, "font_color": "white", "bg_color": "#164360", "valign":"vcenter"})
         money = writer.add_format({"num_format":"#,##0.00"})
+        percent = writer.add_format({"num_format":"0.00%"})
+        points = writer.add_format({"num_format":'0.00"%"'})
     with writer:
         for name, rows in sheets.items():
             rows = rows or [{"Availability":"N/A"}]
@@ -50,7 +55,17 @@ def package(sheets, zipped=False):
                 else:
                     for j,v in enumerate(values):
                         cash = keys[j].lower() in ("sales","spend","shopify revenue","website_purchase_value")
-                        sheet.write(i,j,v,title if not i else money if cash else None)
+                        key = keys[j]
+                        metric = row.get("Metric") if key in ("Current","Previous") else key
+                        style = money if cash else None
+                        if metric in ("ctr","link_ctr","ctr_previous","link_ctr_previous","All-click CTR","Link CTR"):
+                            style = percent
+                        elif metric in ("cpc","link_cpc","cpm","cpc_previous","link_cpc_previous","cpm_previous",
+                                        "Cost per all click","Cost per link click","CPM"):
+                            style = money
+                        elif metric=="Engagement Rate" and ("Platform" in row or "Rate coverage" in row):
+                            style = points
+                        sheet.write(i,j,v,title if not i else style)
             if zipped:
                 writer.writestr(name+".csv",output.getvalue().encode("utf-8-sig"))
     return buf.getvalue()

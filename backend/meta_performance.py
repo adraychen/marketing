@@ -113,7 +113,7 @@ def normalize(row, info):
     return result
 
 
-def aggregate(rows, complete, outcomes=(), external_ok=None):
+def aggregate(rows, complete, outcomes=(), external_ok=None, *, covered_rows=False):
     """Positive subtotals are useful. Missing observations cannot establish zero or a ratio."""
     values, partial, counts = {}, [], {}
     settings = sorted({r.get("attribution_setting") or "Unknown" for r in rows})
@@ -146,6 +146,12 @@ def aggregate(rows, complete, outcomes=(), external_ok=None):
                 values[key] = None
     for key, (num, den) in RATES.items():
         value = ratio(values[num], values[den]) if num not in partial and den not in partial else None
+        # A pending trailing day need not suppress ratios of fully paired delivery rows.
+        if (not complete and covered_rows and rows and key in ("ctr","link_ctr","cpc","link_cpc","cpm")
+                and counts[num]==counts[den]==len(rows)):
+            value = ratio(fsum(r[num] for r in rows),fsum(r[den] for r in rows))
+            if value is not None:
+                partial.append(key)
         values[key] = value * 1000 if key == "cpm" and value is not None else value
     return dict(values=values, partial=partial, reported=counts, rows=len(rows), settings=settings,
                 days=len({r["day"] for r in rows}), complete=complete,
@@ -339,7 +345,14 @@ def period(data, sources, filters, start, end):
                 ext["visits"] = False
                 if any(r.get(key) not in ("facebook","instagram") for r in outcomes if "orders" in r):
                     ext["orders"] = ext["sales"] = False
-            totals[identifier] = aggregate(entries, ok, linked, ext)
+            cutoff = str(account["synced_through"])
+            trusted = (not data.get("missing_accounts") and str(account["synced_from"])<=first
+                       and all(a.get("spend_verified") for a in data.get("accounts",[])))
+            if filters.platform or level=="Platforms":
+                trusted = trusted and state.get("state")=="available" and bool(state.get("start")) and state["start"]<=first
+                cutoff = min(cutoff,state.get("end") or "")
+            covered = trusted and first<=cutoff<last and all(r["day"]<=cutoff for r in entries)
+            totals[identifier] = aggregate(entries, ok, linked, ext, covered_rows=covered)
             if ((level != "Daily" and first != last) or
                     (not filters.account_id and level in ("Total","Daily","Platforms","Ad types","Creative formats"))):
                 totals[identifier]["values"].update(reach=None,frequency=None)
@@ -487,6 +500,12 @@ def build(data, sources, filters, start):
                  timezone="America/Toronto", currency=account["data"]["currency"], account_id=account["account_id"],
                  platform=filters.platform or "All Meta placements", campaign_filter=sorted(filters.campaigns),
                  ad_type=filters.kind or "All paid ads", synced_at=str(account["synced_at"]))
+    through = str(account["synced_through"])
+    split = data.get("platform_status") or {}
+    if filters.platform:
+        through = min(through,split.get("end") or "") if split.get("state")=="available" else ""
+    scope["delivery_through"] = min(str(end),through) if through>=str(start) and not data.get("missing_accounts") else None
+    scope["delivery_rate_basis"] = "Paired delivery totals. Partial rates exclude unsynchronized trailing dates."
     account_dates = [dict(account_id=a["account_id"], start=str(a["synced_from"]),
                           end=str(a["synced_through"]), synced_at=str(a["synced_at"]),
                           placements=a["data"].get("publisher_platform",{}).get("state"))

@@ -41,7 +41,7 @@ async def invalid_request(_request, _exc):
 @app.get("/health")
 def health():
     return {"suite_reporting": 2, "mode": MODE, "organic_policy": POLICY_VERSION, "overview_version": "overview-2026-12-26.1",
-            "meta_reporting": "unified-1", "full_reporting": 1, "review_ai": MODE == "live" and review_ai_enabled()}
+            "meta_reporting": "unified-1", "reporting_cutoff": "matched-2026-12-29", "full_reporting": 1, "review_ai": MODE == "live" and review_ai_enabled()}
 
 
 @app.post("/auth/login")

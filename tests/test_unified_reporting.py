@@ -143,3 +143,14 @@ def test_daily_contacts_exclude_other_items_and_unknown_sources():
 def test_export_tracking_link_drops_unrelated_parameters():
     url="https://okoostore.com/products/watch?email=private&utm_source=instagram&variant=2#private"
     assert reporting.export_link(url)=="https://okoostore.com/products/watch?utm_source=instagram&variant=2"
+
+
+def test_trailing_sync_cutoff_and_export_rates():
+    report=delivery(end=END+timedelta(days=1))
+    total=list(export_rows(report,"Platforms"))[-1]
+    assert total["delivery_through"]==str(END) and not total["current_complete"]
+    assert [total[k] for k in ("ctr","link_ctr","cpc","link_cpc","cpm")]==[.05,0,2,None,100]
+    assert "ctr" in total["current_partial"] and total["ctr_change"] is None
+    rows=[dict(day=str(END),kind="",objective="",spend=1,clicks=2,impressions=10)]
+    assert paid.aggregate(rows,False)["values"]["ctr"] is None
+    assert paid.aggregate(rows+[dict(rows[0],clicks=None)],False,covered_rows=True)["values"]["ctr"] is None

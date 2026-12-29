@@ -61,3 +61,32 @@ def test_lifetime_csv_fallback():
     report={"rows":[r],"suite":{"Distribution":[d]}}
     ar.apply(report,[],True)
     assert r[ar.FB_RATE]==25 and d[ar.FB_COUNT]==1
+
+
+def test_matched_subspan_keeps_independent_totals_and_requires_real_baselines():
+    a,b,v=ar.fields(True)[:3]
+    def measure(samples):
+        row={"Platform":"Facebook","Publication date (UTC)":"2026-12-01T00:00:00Z"}
+        obs.measure(row,samples,DAY,DAY)
+        return row
+    samples=[("2026-12-25T11:00:00Z",{a:0,v:1}),
+             ("2026-12-25T12:00:00Z",{b:0}),
+             (T,{a:3,b:1,v:10})]
+    row=measure(samples)
+    assert row[ar.FB_COUNT] is row[ar.FB_RATE] is None
+    row=measure(samples+[(U,{a:4,b:1,v:15})])
+    assert row[a]==4 and row[b]==1 and row[v]==14
+    assert row[ar.FB_COUNT]==1 and row[ar.FB_RATE]==20
+    assert row["Response from UTC"]==T
+    zero=measure(samples+[(U,{a:3,b:1,v:10})])
+    assert zero[ar.FB_RATE] is None and zero["Response coverage note"]=="Zero matched views"
+    assert measure(samples+[(U,{a:2,b:1,v:15})])[ar.FB_COUNT] is None
+    assert measure(samples+[("2026-12-26T05:00:00Z",{a:4,b:1,v:15})])[ar.FB_COUNT] is None
+
+
+def test_rate_weights_use_triple_not_longer_pair():
+    a,b,v=ar.fields(True)[:3]
+    row={"Platform":"Facebook"}
+    obs.measure(row,[("2026-12-25T11:00:00Z",{a:0,b:0}),(T,{a:3,b:1,v:10}),(U,{a:3,b:1,v:15})],DAY,DAY)
+    assert row[ar.FB_COUNT]==4 and row[ar.FB_RATE]==0
+    assert ar.summary([row],"Facebook")["Matched interactions"]==0

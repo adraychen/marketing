@@ -37,11 +37,53 @@ def calculate(row, spans):
     if a not in spans or spans[a]!=spans.get(b):
         return
     row["Response source"] = "Graph API"
+    row["Response from UTC"] = spans[a][0].isoformat() if spans[a][0] else None
     row[count] = row[a]+row[b]
     row[count+" UTC"] = spans[a][1].isoformat()
     if spans.get(v)==spans[a] and row[v]>0:
         row["Response denominator"] = row[v]
         row[rate] = 100*row[count]/row[v]
+
+
+def matched_period(row, by_key, published, lower):
+    """Use actual common Graph snapshots when independent deltas span different dates."""
+    if row["Platform"]!="Facebook" or row.get(FB_RATE) is not None:
+        return
+    a,b,v,_,_ = fields(True)
+    series = {k:dict(by_key[k]) for k in (a,b,v)}
+
+    def movement(keys):
+        stamps = sorted(set.intersection(*(set(series[k]) for k in keys)))
+        if not stamps:
+            return
+        since_post = published and published>=lower
+        first,last = (published if since_post else stamps[0]),stamps[-1]
+        if not since_post and first>=last:
+            return
+        deltas = [series[k][last] - (0 if since_post else series[k][first]) for k in keys]
+        if min(deltas)>=0:
+            return first,last,deltas
+
+    if row.get(FB_COUNT) is None:
+        pair = movement((a,b))
+        if pair:
+            start,end,values = pair
+            row.update({FB_COUNT:sum(values),FB_COUNT+" UTC":end.isoformat(),
+                        "Response from UTC":start.isoformat(),"Response source":"Graph API · matched span"})
+    triple = movement((a,b,v))
+    if row.get(FB_COUNT) is None:
+        row["Response coverage note"] = "No compatible reaction and comment span"
+    elif not triple:
+        row["Response coverage note"] = "No compatible view span"
+    elif triple[2][2]==0:
+        row["Response coverage note"] = "Zero matched views"
+    else:
+        row["Response coverage note"] = "Matched view span"
+    if triple and triple[2][2]>0 and row.get(FB_COUNT) is not None:
+        start,end,(reactions,comments,views) = triple
+        row.update({"Rate from UTC":start.isoformat(),"Rate through UTC":end.isoformat(),
+                    "Rate numerator":reactions+comments,"Response denominator":views,
+                    FB_RATE:100*(reactions+comments)/views})
 
 
 def summary(rows, platform):
@@ -62,7 +104,7 @@ def summary(rows, platform):
     good = [r for r in rows if r.get(rate) is not None]
     result["Response sources"] = ", ".join(sorted({r["Response source"] for r in rows if r.get("Response source")})) or None
     views = sum(r["Response denominator"] for r in good)
-    actions = sum(r[count] for r in good)
+    actions = sum(r.get("Rate numerator",r[count]) for r in good)
     result.update({rate:100*actions/views if views else None,"Matched interactions":actions if views else None,
                    "Matched views":views or None,"Rate coverage":f"{len(good)}/{len(rows)}"})
     return result
@@ -122,7 +164,7 @@ def apply(report, periods, lifetime):
             if row is None:
                 continue
             fb = d["Platform"]=="Facebook"
-            keys = (*fields(fb),VIEWERS if fb else CROSS,"Response source","Response denominator",
+            keys = ("Rate numerator","Rate from UTC","Rate through UTC","Response from UTC",*fields(fb),VIEWERS if fb else CROSS,"Response source","Response denominator",
                     *(name+" UTC" for name in fields(fb)[:4]))
             for k in keys:
                 d[k] = row.get(k)
