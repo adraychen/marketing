@@ -24,7 +24,17 @@ def clean(value):
     return value
 
 
+class _ExcelReport(dict):
+    """Carry report identity without adding internal fields to either download."""
+    def __init__(self, prefix, scope, sheets):
+        super().__init__(sheets)
+        self.prefix, self.scope = prefix, scope
+
+
 def package(sheets, zipped=False):
+    if not zipped and isinstance(sheets, _ExcelReport):
+        from frontend.excel_reports import workbook
+        return workbook(sheets.prefix, sheets.scope, sheets)
     buf = io.BytesIO()
     if zipped:
         writer = zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED)
@@ -88,6 +98,8 @@ def _download(prefix,scope,sheets,ai):
         book = {"Report scope":[{"Filter":k,"Value":v} for k,v in scope.items()], **sheets,
                 "AI analysis":[{"Objective":a,"Comparison":b,"Analysis":c["summary"],"Model":c["model"],"Aliases":c["labels"]}
                                for a,b,c in ai]}
+        if not zipped and prefix in ("organic","meta-ads"):
+            book = _ExcelReport(prefix,scope,sheets)
         ext = "zip" if zipped else "xlsx"
         st.download_button("Download Full Report",package(book,zipped),file_name=f"{prefix}-{scope['end']}.{ext}",
                               mime="application/zip" if zipped else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
